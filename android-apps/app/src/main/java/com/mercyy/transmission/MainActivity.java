@@ -11,6 +11,8 @@ import android.util.Base64;
 import android.view.View;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
+import android.webkit.ConsoleMessage;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
@@ -18,6 +20,10 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
+import android.util.Log;
+
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
 
 import java.io.IOException;
 import java.io.OutputStream;
@@ -39,6 +45,7 @@ public class MainActivity extends Activity {
     private static final long MAX_BACKUP_BYTES = 1024L * 1024L * 1024L;
 
     private WebView webView;
+    private FrameLayout webContainer;
     private ValueCallback<Uri[]> fileChooserCallback;
     private WebViewAssetLoader assetLoader;
     private final Object backupSaveLock = new Object();
@@ -121,19 +128,29 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         applySystemBars();
 
-        FrameLayout root = new FrameLayout(this);
+        webContainer = new FrameLayout(this);
+        setContentView(webContainer);
+        createConfiguredWebView();
+
+        if (savedInstanceState == null || webView.restoreState(savedInstanceState) == null) {
+            webView.loadUrl(HOME_URL);
+        }
+    }
+
+    private void createConfiguredWebView() {
         webView = new WebView(this);
         webView.setBackgroundColor(Color.WHITE);
-        root.addView(webView, new FrameLayout.LayoutParams(
+        webContainer.addView(webView, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT));
-        setContentView(root);
         webView.addJavascriptInterface(new BackupDownloadBridge(), "ChuanXunBackupBridge");
 
-        assetLoader = new WebViewAssetLoader.Builder()
-                .setDomain(APP_HOST)
-                .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this))
-                .build();
+        if (assetLoader == null) {
+            assetLoader = new WebViewAssetLoader.Builder()
+                    .setDomain(APP_HOST)
+                    .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this))
+                    .build();
+        }
 
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
@@ -182,13 +199,35 @@ public class MainActivity extends Activity {
                 if ("https".equalsIgnoreCase(uri.getScheme()) && APP_HOST.equalsIgnoreCase(uri.getHost())) {
                     return false;
                 }
-                // Keep first-party application navigation local. External links may
-                // be opened by Android's browser instead of replacing the app shell.
                 String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase();
                 if ("https".equals(scheme) || "http".equals(scheme)
                         || "mailto".equals(scheme) || "tel".equals(scheme)) {
-                    try { startActivity(new Intent(Intent.ACTION_VIEW, uri)); } catch (Exception ignored) {}
+                    try { startActivity(new Intent(Intent.ACTION_VIEW, uri)); }
+                    catch (Exception error) { Log.w("ChuanXunWebView", "External navigation unavailable", error); }
                 }
+                return true;
+            }
+
+            @Override
+            public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                if (view != webView) return true;
+                Log.e("ChuanXunWebView", "WebView renderer exited; crashed="
+                        + (detail != null && detail.didCrash())
+                        + ", priority=" + (detail != null ? detail.rendererPriorityAtExit() : -1));
+                if (fileChooserCallback != null) {
+                    try { fileChooserCallback.onReceiveValue(null); } catch (Exception ignored) {}
+                    fileChooserCallback = null;
+                }
+                cancelBackupSave();
+                try {
+                    webContainer.removeView(view);
+                    view.stopLoading();
+                    view.destroy();
+                } catch (Exception error) {
+                    Log.w("ChuanXunWebView", "Failed to dispose crashed renderer", error);
+                }
+                createConfiguredWebView();
+                webView.loadUrl(HOME_URL);
                 return true;
             }
         });
@@ -197,23 +236,65 @@ public class MainActivity extends Activity {
             @Override
             public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback,
                                              FileChooserParams params) {
-                if (fileChooserCallback != null) fileChooserCallback.onReceiveValue(null);
+                if (fileChooserCallback != null) {
+                    try { fileChooserCallback.onReceiveValue(null); } catch (Exception ignored) {}
+                }
                 fileChooserCallback = callback;
+                Intent primary = null;
+                try { primary = params != null ? params.createIntent() : null; }
+                catch (Exception error) { Log.w("ChuanXunFileChooser", "WebView default picker intent failed", error); }
                 try {
-                    Intent intent = params.createIntent();
-                    startActivityForResult(intent, FILE_CHOOSER_REQUEST);
+                    if (primary != null) {
+                        startActivityForResult(primary, FILE_CHOOSER_REQUEST);
+                    } else {
+                        startActivityForResult(createFallbackFileChooserIntent(params), FILE_CHOOSER_REQUEST);
+                    }
                     return true;
-                } catch (Exception e) {
-                    fileChooserCallback = null;
-                    callback.onReceiveValue(null);
-                    return false;
+                } catch (Exception firstError) {
+                    Log.w("ChuanXunFileChooser", "Primary picker unavailable; trying document picker", firstError);
+                    try {
+                        startActivityForResult(createFallbackFileChooserIntent(params), FILE_CHOOSER_REQUEST);
+                        return true;
+                    } catch (Exception fallbackError) {
+                        Log.e("ChuanXunFileChooser", "No compatible file picker available", fallbackError);
+                        if (fileChooserCallback == callback) fileChooserCallback = null;
+                        try { callback.onReceiveValue(null); } catch (Exception ignored) {}
+                        return true;
+                    }
                 }
             }
-        });
 
-        if (savedInstanceState == null || webView.restoreState(savedInstanceState) == null) {
-            webView.loadUrl(HOME_URL);
+            @Override
+            public boolean onConsoleMessage(ConsoleMessage message) {
+                if (message != null && message.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
+                    Log.e("ChuanXunWebConsole", message.message() + " ("
+                            + message.sourceId() + ":" + message.lineNumber() + ")");
+                }
+                return true;
+            }
+        });
+    }
+
+    private Intent createFallbackFileChooserIntent(WebChromeClient.FileChooserParams params) {
+        LinkedHashSet<String> accepted = new LinkedHashSet<>();
+        if (params != null && params.getAcceptTypes() != null) {
+            for (String raw : params.getAcceptTypes()) {
+                if (raw == null) continue;
+                for (String part : raw.split(",")) {
+                    String mime = part.trim().toLowerCase();
+                    if (mime.matches("[a-z0-9!#$&^_.+-]+/[a-z0-9!#$&^_.+*-]+")) accepted.add(mime);
+                }
+            }
         }
+        Intent fallback = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        fallback.addCategory(Intent.CATEGORY_OPENABLE);
+        fallback.setType(accepted.size() == 1 ? accepted.iterator().next() : "*/*");
+        if (!accepted.isEmpty()) fallback.putExtra(Intent.EXTRA_MIME_TYPES, accepted.toArray(new String[0]));
+        if (params != null && params.getMode() == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE) {
+            fallback.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        }
+        fallback.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        return fallback;
     }
 
     private final class BackupDownloadBridge {
@@ -361,17 +442,31 @@ public class MainActivity extends Activity {
         super.onResume();
         applySystemBars();
         if (webView != null) {
+            webView.onResume();
             applySystemFontFamilies(webView.getSettings());
             webView.getSettings().setTextZoom(getSystemTextZoom());
         }
     }
 
     @Override
+    protected void onPause() {
+        if (webView != null) webView.onPause();
+        super.onPause();
+    }
+
+    @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == FILE_CHOOSER_REQUEST && fileChooserCallback != null) {
-            fileChooserCallback.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(resultCode, data));
+        if (requestCode == FILE_CHOOSER_REQUEST) {
+            ValueCallback<Uri[]> callback = fileChooserCallback;
             fileChooserCallback = null;
+            if (callback != null) {
+                Uri[] result = null;
+                try { result = WebChromeClient.FileChooserParams.parseResult(resultCode, data); }
+                catch (Exception error) { Log.w("ChuanXunFileChooser", "Picker result parsing failed", error); }
+                try { callback.onReceiveValue(result); }
+                catch (Exception error) { Log.w("ChuanXunFileChooser", "WebView file callback failed", error); }
+            }
             return;
         }
         if (requestCode == BACKUP_SAVE_REQUEST) {
@@ -411,7 +506,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         if (fileChooserCallback != null) {
-            fileChooserCallback.onReceiveValue(null);
+            try { fileChooserCallback.onReceiveValue(null); } catch (Exception ignored) {}
             fileChooserCallback = null;
         }
         cancelBackupSave();

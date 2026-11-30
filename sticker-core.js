@@ -30,10 +30,17 @@
     return base + separator + '__xs_sticker_retry=' + encodeURIComponent(String(attempt)) + hash;
   }
   function requestUrl(src, attempt, bust) { return bust ? withRetryToken(src, attempt) : normalize(src); }
+  var stickerIdCache = new Map();
   function stickerId(src) {
-    src = normalize(src); var h1 = 2166136261 >>> 0, h2 = 2246822519 >>> 0;
+    src = normalize(src); if (!src) return '';
+    var cached = stickerIdCache.get(src);
+    if (cached) { stickerIdCache.delete(src); stickerIdCache.set(src, cached); return cached; }
+    var h1 = 2166136261 >>> 0, h2 = 2246822519 >>> 0;
     for (var i = 0; i < src.length; i++) { var c = src.charCodeAt(i); h1 ^= c; h1 = Math.imul(h1, 16777619) >>> 0; h2 ^= c + i; h2 = Math.imul(h2, 3266489917) >>> 0; }
-    return src ? 'stk_' + h1.toString(36) + '_' + h2.toString(36) + '_' + src.length.toString(36) : '';
+    var id = 'stk_' + h1.toString(36) + '_' + h2.toString(36) + '_' + src.length.toString(36);
+    stickerIdCache.set(src, id);
+    if (stickerIdCache.size > 5000) stickerIdCache.delete(stickerIdCache.keys().next().value);
+    return id;
   }
   function rebuildResourceMap(messages, existing, catalog) {
     var map = Object.create(null), byId = Object.create(null), missing = [];
@@ -71,7 +78,7 @@
       dispose: function () { clearTimers(); requestActive = false; generation += 1; },
     };
   }
-  root.XiaoshuStickerCore = { safeResourceUrl: safeResourceUrl, withRetryToken: withRetryToken, requestUrl: requestUrl, stickerId: stickerId, rebuildResourceMap: rebuildResourceMap, createLoadMachine: createLoadMachine };
+  root.XiaoshuStickerCore = { safeResourceUrl: safeResourceUrl, withRetryToken: withRetryToken, requestUrl: requestUrl, stickerId: stickerId, getStickerIdCacheSize: function () { return stickerIdCache.size; }, rebuildResourceMap: rebuildResourceMap, createLoadMachine: createLoadMachine };
 })(typeof window !== 'undefined' ? window : globalThis);
 
 /* Runtime guard for uploaded-sticker deletion. Keep this in sticker-core.js so the existing page loads it. */

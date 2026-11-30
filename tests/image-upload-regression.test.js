@@ -13,7 +13,7 @@ assert.ok(start >= 0 && end > start, 'ordinary image optimizer must exist');
 const optimizerSource = html.slice(start, end);
 
 function loadOptimizer(options = {}) {
-  const state = { readerCalls: 0, canvasCalls: 0, draw: null, revoked: [], created: 0 };
+  const state = { readerCalls: 0, canvasCalls: 0, draw: null, revoked: [], created: 0, lastSampleSource: null };
   class FakeFileReader {
     readAsDataURL(file) {
       state.readerCalls++;
@@ -84,7 +84,15 @@ function loadOptimizer(options = {}) {
           height: 0,
           getContext() {
             if (options.noContext) return null;
-            return { drawImage(_image, _x, _y, width, height) { state.draw = { width, height }; } };
+            return {
+              drawImage(source, _x, _y, width, height) { if (!state.draw) state.draw = { width, height }; state.lastSampleSource = source && source.src || ''; },
+              getImageData() {
+                const black = options.blackOutput && String(state.lastSampleSource).includes('COMPRESSED');
+                const data = new Uint8ClampedArray(16 * 16 * 4);
+                for (let i = 0; i < data.length; i += 4) { data[i] = black ? 0 : 120; data[i + 1] = black ? 0 : 80; data[i + 2] = black ? 0 : 40; data[i + 3] = 255; }
+                return { data };
+              }
+            };
           },
           toDataURL() {
             if (options.canvasThrow) throw new Error('canvas export failed');
@@ -263,7 +271,7 @@ test('JPEGs above the final limit get a chance to compress; non-JPEGs are preser
   const accepted = await jpeg.prepare(largeJpeg, 800, 0.7, 5 * 1024 * 1024);
   assert.equal(accepted.ok, true);
   assert.equal(accepted.image, 'data:image/jpeg;base64,COMPRESSED');
-  assert.equal(jpeg.state.canvasCalls, 1);
+  assert.equal(jpeg.state.canvasCalls, 3, 'resize plus source/output pixel sampling canvases');
 
   const gif = loadOptimizer();
   const largeGif = jpegFile({ name: 'large.gif', type: 'image/gif', size: 6 * 1024 * 1024, dataUrl: 'data:image/gif;base64,R0lGODlh' });
@@ -312,4 +320,13 @@ test('persistUploads verifies the canonical IndexedDB value before clearing its 
   assert.match(body, /localforage\.getItem\(uploadKey\)/);
   assert.match(body, /sameUploadList\(stored,snapshot\)/);
   assert.ok(body.indexOf('sameUploadList(stored,snapshot)') < body.indexOf('pendingUploadPersist=false'));
+});
+
+
+test('near-black Canvas output is rejected and the original JPEG is preserved', async () => {
+  const { optimize, state } = loadOptimizer({ blackOutput: true });
+  const file = jpegFile({ dataUrl: 'data:image/jpeg;base64,ORIGINAL' });
+  assert.equal(await optimize(file), file.dataUrl);
+  assert.equal(state.canvasCalls, 3, 'one resize canvas plus source/output pixel sampling canvases');
+  assert.equal(state.readerCalls, 1, 'fallback reads the original file');
 });

@@ -5107,8 +5107,47 @@ const addMessage = (message, options = null) => {
                                 readOriginal(info);
                                 return;
                             }
-                            revokeObjectUrl();
-                            finish(output);
+                            // A syntactically valid JPEG can still contain a black/empty
+                            // Canvas result on some WebView decode paths. Decode the output
+                            // again and compare a small pixel sample against the source.
+                            // Any uncertainty is a reason to preserve the original bytes.
+                            const verifyCanvasPixels = () => new Promise(resolveVerify => {
+                                const probe = new Image();
+                                probe.onload = () => {
+                                    try {
+                                        const sample = (source, w, h) => {
+                                            const probeCanvas = document.createElement('canvas');
+                                            probeCanvas.width = 16; probeCanvas.height = 16;
+                                            const probeContext = probeCanvas.getContext('2d', { willReadFrequently: true });
+                                            if (!probeContext) throw new Error('pixel verification context unavailable');
+                                            probeContext.drawImage(source, 0, 0, 16, 16);
+                                            const pixels = probeContext.getImageData(0, 0, 16, 16).data;
+                                            let visible = 0, luminance = 0;
+                                            for (let i = 0; i < pixels.length; i += 4) {
+                                                const alpha = pixels[i + 3] / 255;
+                                                const y = (pixels[i] * 0.2126 + pixels[i + 1] * 0.7152 + pixels[i + 2] * 0.0722) * alpha;
+                                                luminance += y;
+                                                if (y > 12) visible++;
+                                            }
+                                            return { visible, luminance: luminance / 256 };
+                                        };
+                                        const before = sample(image, naturalWidth, naturalHeight);
+                                        const after = sample(probe, probe.naturalWidth || probe.width, probe.naturalHeight || probe.height);
+                                        // Reject a near-uniform black output when the source has
+                                        // visible non-black content. Do not reject naturally dark
+                                        // photographs merely because their average is low.
+                                        const suspiciousBlack = before.visible >= 12 && after.visible < Math.max(2, Math.floor(before.visible * 0.08));
+                                        resolveVerify(!suspiciousBlack && after.luminance > 0.01);
+                                    } catch (_) { resolveVerify(false); }
+                                };
+                                probe.onerror = () => resolveVerify(false);
+                                try { probe.src = output; } catch (_) { resolveVerify(false); }
+                            });
+                            verifyCanvasPixels().then(valid => {
+                                revokeObjectUrl();
+                                if (!valid) { readOriginal(info); return; }
+                                finish(output);
+                            }, () => { revokeObjectUrl(); readOriginal(info); });
                         } catch (error) {
                             revokeObjectUrl();
                             readOriginal(info);
@@ -15978,7 +16017,7 @@ let sharedStickerPool=[];
 let sharedStickerCatalog={};
 let sharedStickerRenderedCount=0;
 let sharedStickerLoadQueue=[],sharedStickerActiveLoads=0;
-const sharedStickerFailedSources=new Map();let sharedStickerLoadGeneration=0;
+const sharedStickerFailedSources=new Map();let sharedStickerLoadGeneration=0,sharedStickerRenderTimer=0;
 const SHARED_STICKER_BATCH_SIZE=25,SHARED_STICKER_LOAD_LIMIT=5,SHARED_STICKER_LOAD_TIMEOUT=9000;
 function deepMerge(target, src){
 target = target && typeof target === 'object' ? target : {};
@@ -16034,7 +16073,8 @@ return false;
 function postKeyboardStorageSet(value){try{if(window.parent&&window.parent!==window&&typeof window.parent.xiaoshuWriteEmbeddedStorageStrict==='function')return !!window.parent.xiaoshuWriteEmbeddedStorageStrict(STORE,value==null?null:String(value));}catch(_e){}postKeyboardParent({type:'xiaoshu-big-keyboard-storage-set',key:STORE,value:value==null?null:String(value)});return false;}
 function requestKeyboardParentStorage(){return postKeyboardParent({type:'xiaoshu-big-keyboard-storage-request'});}
 function requestSharedStickerPool(){return postKeyboardParent({type:'xiaoshu-big-keyboard-stickers-request'});}
-function chat2StickerHash(src){src=safeResourceUrl(src,'image');let h1=2166136261>>>0,h2=2246822519>>>0;for(let i=0;i<src.length;i++){const c=src.charCodeAt(i);h1^=c;h1=Math.imul(h1,16777619)>>>0;h2^=(c+i);h2=Math.imul(h2,3266489917)>>>0;}return src?'stk_'+h1.toString(36)+'_'+h2.toString(36)+'_'+src.length.toString(36):'';}
+const chat2StickerHashCache=new Map();
+function chat2StickerHash(src){src=safeResourceUrl(src,'image');if(!src)return'';const cached=chat2StickerHashCache.get(src);if(cached){chat2StickerHashCache.delete(src);chat2StickerHashCache.set(src,cached);return cached;}let h1=2166136261>>>0,h2=2246822519>>>0;for(let i=0;i<src.length;i++){const c=src.charCodeAt(i);h1^=c;h1=Math.imul(h1,16777619)>>>0;h2^=(c+i);h2=Math.imul(h2,3266489917)>>>0;}const id='stk_'+h1.toString(36)+'_'+h2.toString(36)+'_'+src.length.toString(36);chat2StickerHashCache.set(src,id);if(chat2StickerHashCache.size>5000)chat2StickerHashCache.delete(chat2StickerHashCache.keys().next().value);return id;}
 function registerChat2Sticker(src){src=safeResourceUrl(src,'image');if(!src)return'';const id=chat2StickerHash(src);state.stickerResources[id]=src;sharedStickerCatalog[id]=src;return id;}
 // Chat 2 runs in an iframe and can retain an old sticker-pool snapshot. Every actual
 // send must ask the parent controller to register the source now; its guard checks
@@ -16176,8 +16216,8 @@ const img=sharedStickerLoadQueue.shift();if(!img||!img.isConnected||img.__kbLoad
 startSharedStickerLoad(img);
 }
 }
-function finishSharedStickerAttempt(img,ok){
-if(!img)return;const btn=img.parentElement;img.__kbLoading=false;sharedStickerActiveLoads=Math.max(0,sharedStickerActiveLoads-1);
+function finishSharedStickerAttempt(img,ok,generation){
+if(!img)return;if(generation!==sharedStickerLoadGeneration){img.__kbLoading=false;return;}const btn=img.parentElement;img.__kbLoading=false;sharedStickerActiveLoads=Math.max(0,sharedStickerActiveLoads-1);
 if(ok){img.__kbLoaded=true;if(btn){btn.classList.remove('is-loading','load-failed','is-unavailable');requestAnimationFrame(()=>{if(btn&&btn.isConnected)btn.classList.add('is-loaded');});}}
 pumpSharedStickerLoads();
 }
@@ -16187,11 +16227,11 @@ img.__kbLoading=true;sharedStickerActiveLoads++;const generation=img.__kbGenerat
 if(btn){btn.classList.remove('load-failed','is-unavailable');btn.classList.add('is-loading');}
 const timer=setTimeout(()=>fail(),SHARED_STICKER_LOAD_TIMEOUT);
 function clear(){clearTimeout(timer);img.onload=null;img.onerror=null;}
-function success(){if(settled)return;settled=true;clear();finishSharedStickerAttempt(img,true);}
+function success(){if(settled)return;settled=true;clear();finishSharedStickerAttempt(img,true,generation);}
 function fail(){
-if(settled)return;settled=true;clear();try{img.removeAttribute('src');}catch(_e){}
+if(settled)return;settled=true;clear();if(generation!==sharedStickerLoadGeneration){img.__kbLoading=false;return;}try{img.removeAttribute('src');}catch(_e){}
 img.__kbLoading=false;sharedStickerActiveLoads=Math.max(0,sharedStickerActiveLoads-1);attempt++;img.__kbAttempt=attempt;
-if(attempt<=2&&img.isConnected)setTimeout(()=>queueSharedStickerThumb(img,src,true),attempt===1?900:2200);else removeUnavailableSharedSticker(img);
+if(attempt<=2&&img.isConnected)setTimeout(()=>{if(generation===sharedStickerLoadGeneration&&img.isConnected)queueSharedStickerThumb(img,src,true);},attempt===1?900:2200);else removeUnavailableSharedSticker(img);
 pumpSharedStickerLoads();
 }
 img.onload=success;img.onerror=fail;img.alt='';img.decoding='async';img.src=sharedStickerRetrySrc(src,attempt);
@@ -16202,7 +16242,7 @@ const release=()=>{img.__kbQueued=false;if(front)sharedStickerLoadQueue.unshift(
 if(typeof requestAnimationFrame==='function')requestAnimationFrame(release);else setTimeout(release,0);
 }
 function appendSharedStickerBatch(){
-const grid=$('stickerGrid');if(!grid||sharedStickerRenderedCount>=sharedStickerPool.length)return;
+const grid=$('stickerGrid');if(!grid||sharedStickerRenderedCount>=sharedStickerPool.length)return false;
 const frag=document.createDocumentFragment(),pending=[];let added=0;
 while(sharedStickerRenderedCount<sharedStickerPool.length&&added<SHARED_STICKER_BATCH_SIZE){
 const src=sharedStickerPool[sharedStickerRenderedCount++];if(!src||(sharedStickerFailedSources.has(src)&&Date.now()-sharedStickerFailedSources.get(src)<300000))continue;
@@ -16211,12 +16251,17 @@ const img=document.createElement('img');img.__stickerSrc=src;
 const del=document.createElement('span');del.className='kb-sticker-delete';del.textContent='×';del.setAttribute('role','button');del.setAttribute('aria-label','删除');
 btn.appendChild(img);btn.appendChild(del);frag.appendChild(btn);pending.push(img);added++;
 }
-grid.appendChild(frag);pending.forEach(img=>queueSharedStickerThumb(img,img.__stickerSrc,false));
+grid.appendChild(frag);pending.forEach(img=>queueSharedStickerThumb(img,img.__stickerSrc,false));return added>0;
+}
+function scheduleSharedStickerBatch(generation){
+if(sharedStickerRenderTimer)clearTimeout(sharedStickerRenderTimer);
+if(generation!==sharedStickerLoadGeneration||sharedStickerRenderedCount>=sharedStickerPool.length)return;
+sharedStickerRenderTimer=setTimeout(function(){sharedStickerRenderTimer=0;if(generation!==sharedStickerLoadGeneration)return;appendSharedStickerBatch();scheduleSharedStickerBatch(generation);},16);
 }
 function renderSharedStickerGrid(reset=true){
 const grid=$('stickerGrid');if(!grid)return;
 clearStickerDeleteButton();
-if(reset){sharedStickerLoadGeneration++;disconnectSharedStickerImageObserver();sharedStickerLoadQueue=[];sharedStickerActiveLoads=0;sharedStickerPool=sharedStickerPool.filter(src=>!(sharedStickerFailedSources.has(src)&&Date.now()-sharedStickerFailedSources.get(src)<300000));grid.innerHTML='';sharedStickerRenderedCount=0;grid.scrollTop=0;}
+if(reset){if(sharedStickerRenderTimer)clearTimeout(sharedStickerRenderTimer);sharedStickerRenderTimer=0;sharedStickerLoadGeneration++;disconnectSharedStickerImageObserver();sharedStickerLoadQueue=[];sharedStickerActiveLoads=0;sharedStickerPool=sharedStickerPool.filter(src=>!(sharedStickerFailedSources.has(src)&&Date.now()-sharedStickerFailedSources.get(src)<300000));grid.innerHTML='';sharedStickerRenderedCount=0;grid.scrollTop=0;}
 if(!sharedStickerPool.length){
 try{
 if(window.parent&&window.parent!==window){
@@ -16229,16 +16274,18 @@ sharedStickerPool=normalizeSharedStickerPool(parentPool);
 }catch(_e){}
 }
 if(!sharedStickerPool.length){requestSharedStickerPool();if(!grid.firstChild){const empty=document.createElement('div');empty.className='kb-sticker-empty';empty.textContent='暂无';grid.appendChild(empty);}return;}
-while(sharedStickerRenderedCount<sharedStickerPool.length)appendSharedStickerBatch();
+const generation=sharedStickerLoadGeneration;
+if(sharedStickerRenderedCount<sharedStickerPool.length){appendSharedStickerBatch();scheduleSharedStickerBatch(generation);}
 }
+function resumeSharedStickerLoads(){const grid=$('stickerGrid');if(!grid)return;grid.querySelectorAll('.kb-sticker-item img').forEach(img=>{if(!img.__kbLoaded&&!img.__kbLoading&&!img.__kbQueued&&img.__stickerSrc)queueSharedStickerThumb(img,img.__stickerSrc,false);});}
 function openSharedStickers(){
 closeKeyboard();
 try{closeDoodle();}catch(_e){}
 const overlay=$('stickerOverlay');if(!overlay)return;
 overlay.classList.add('show');overlay.setAttribute('aria-hidden','false');
-renderSharedStickerGrid();requestSharedStickerPool();
+renderSharedStickerGrid(false);resumeSharedStickerLoads();requestSharedStickerPool();
 }
-function closeSharedStickers(){clearStickerDeleteButton();disconnectSharedStickerImageObserver();const overlay=$('stickerOverlay');if(!overlay)return;overlay.classList.remove('show');overlay.setAttribute('aria-hidden','true');}
+function closeSharedStickers(){clearStickerDeleteButton();if(sharedStickerRenderTimer)clearTimeout(sharedStickerRenderTimer);sharedStickerRenderTimer=0;sharedStickerLoadGeneration++;sharedStickerLoadQueue=[];sharedStickerActiveLoads=0;const grid=$('stickerGrid');if(grid)grid.querySelectorAll('.kb-sticker-item img').forEach(img=>{if(!img.__kbLoaded){img.onload=null;img.onerror=null;img.__kbLoading=false;img.__kbQueued=false;try{img.removeAttribute('src');}catch(_e){}}});disconnectSharedStickerImageObserver();const overlay=$('stickerOverlay');if(!overlay)return;overlay.classList.remove('show');overlay.setAttribute('aria-hidden','true');}
 function scheduleHisStickerReply(sentSrc){
 if(Math.random()>=0.85)return;
 let pool=sharedStickerPool.filter(src=>src&&src!==sentSrc);
@@ -18725,11 +18772,12 @@ function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){retur
   function btn(k,l){return '<button type="button" class="xs-phone-appbtn" data-clean-app="'+k+'"><span class="xs-app-icon">'+icons[k]+'</span><span class="xs-app-label">'+esc(l)+'</span></button>';}
   function shell(){var box=$('ta-phone-container');if(!box)return null;return {box:box,home:$('xs-clean-phone-home'),app:$('xs-clean-phone-app')};}
   function unmountEmbeddedStats(){try{if(typeof window.xiaoshuUnmountStatsFromTaPhone==='function')window.xiaoshuUnmountStatsFromTaPhone();}catch(e){}}
-  function showHomeState(){unmountEmbeddedStats();var sh=shell();if(!sh)return null;if(sh.home){sh.home.hidden=false;sh.home.style.display='flex';sh.home.style.visibility='visible';sh.home.style.pointerEvents='auto';}if(sh.app){sh.app.hidden=true;sh.app.style.display='none';sh.app.style.visibility='hidden';sh.app.style.pointerEvents='none';}return sh;}
+  function notifyPhonePageChange(page){try{window.dispatchEvent(new CustomEvent('xiaoshu-ta-phone-page-change',{detail:{page:page||'home'}}));}catch(e){}}
+  function showHomeState(){unmountEmbeddedStats();notifyPhonePageChange('home');var sh=shell();if(!sh)return null;if(sh.home){sh.home.hidden=false;sh.home.style.display='flex';sh.home.style.visibility='visible';sh.home.style.pointerEvents='auto';}if(sh.app){sh.app.hidden=true;sh.app.style.display='none';sh.app.style.visibility='hidden';sh.app.style.pointerEvents='none';}return sh;}
   function showAppState(cls){unmountEmbeddedStats();var sh=shell();if(!sh)return null;if(sh.home){sh.home.hidden=true;sh.home.style.display='none';sh.home.style.visibility='hidden';sh.home.style.pointerEvents='none';}if(sh.app){sh.app.hidden=false;sh.app.style.display='block';sh.app.style.visibility='visible';sh.app.style.pointerEvents='auto';sh.app.className='xs-clean-app'+(cls?' '+cls:'');sh.app.innerHTML='';}return sh;}
   function enterApp(cls){var sh=showAppState(cls);return sh&&sh.app||null;}
   function showTaPhone(){var sh=shell();if(!sh)return false;sh.box.classList.add('xs-open');sh.box.style.display='flex';renderHome();startClock();var api=window.TaPhoneApp||{};if(typeof api.applyStoredWallpaper==='function')api.applyStoredWallpaper();return false;}
-  function hideTaPhone(){unmountEmbeddedStats();var sh=shell();if(!sh)return false;sh.box.classList.remove('xs-open');sh.box.style.display='none';stopClock();return false;}
+  function hideTaPhone(){unmountEmbeddedStats();notifyPhonePageChange('closed');var sh=shell();if(!sh)return false;sh.box.classList.remove('xs-open');sh.box.style.display='none';stopClock();return false;}
   function renderHome(){var sh=showHomeState();if(!sh)return false;sh.app.innerHTML='';sh.home.innerHTML='<div class="xs-home-grid">'+btn('collect','收藏')+btn('moments','朋友圈')+'</div><div class="xs-dock">'+btn('album','相册')+btn('camera','相机')+btn('phone','电话')+btn('sms','短信')+'</div>';return false;}
   function goBack(){var sh=shell();if(!sh)return false;if(sh.app&&!sh.app.hidden)return renderHome();return hideTaPhone();}
 
@@ -18739,7 +18787,9 @@ function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){retur
 
   function circleStore(){var keys=['moments_site_blank_v49_rebuild_baseline_same_layout','moments_data','xiaoshu_moments_data'];for(var i=0;i<keys.length;i++){var v=loadJSON(keys[i],null);if(!v)continue;if(Array.isArray(v))return v;if(Array.isArray(v.posts))return v.posts;if(Array.isArray(v.items))return v.items;if(Array.isArray(v.list))return v.list;}return [];}
   function postImages(p){var imgs=[];if(!p)return imgs;['images','imgs','photos','pictures'].forEach(function(k){if(Array.isArray(p[k]))imgs=imgs.concat(p[k]);});['image','img','photo','cover'].forEach(function(k){if(p[k])imgs.push(p[k]);});return imgs.map(function(x){return typeof x==='string'?x:(x&&x.src)||x&&x.url||'';}).filter(Boolean);}
-  function renderAlbum(){var t=enterApp();if(!t)return false;var imgs=[];circleStore().forEach(function(p){imgs=imgs.concat(postImages(p));});var data=collections();['chat','moments'].forEach(function(k){(data[k]||[]).forEach(function(it){imgs=imgs.concat(contentImagesFromRaw(it.content));});});imgs=Array.from(new Set(imgs.map(safeMedia).filter(Boolean)));t.innerHTML=imgs.length?'<div class="xs-album-grid">'+imgs.map(function(src){return '<img src="'+esc(src)+'">';}).join('')+'</div>':'<div class="xs-clean-empty">暂无图片</div>';return false;}
+  var albumRenderGeneration=0;
+  function renderAlbum(){var t=enterApp();if(!t)return false;var imgs=[];circleStore().forEach(function(p){imgs=imgs.concat(postImages(p));});var data=collections();['chat','moments'].forEach(function(k){(data[k]||[]).forEach(function(it){imgs=imgs.concat(contentImagesFromRaw(it.content));});});imgs=Array.from(new Set(imgs.map(safeMedia).filter(Boolean)));var generation=++albumRenderGeneration;if(!imgs.length){t.innerHTML='<div class="xs-clean-empty">暂无图片</div>';return false;}var grid=document.createElement('div');grid.className='xs-album-grid';t.replaceChildren(grid);var cursor=0;function appendBatch(){if(generation!==albumRenderGeneration||!grid.isConnected)return;var frag=document.createDocumentFragment(),end=Math.min(imgs.length,cursor+24);for(;cursor<end;cursor++){var img=document.createElement('img');img.loading='lazy';img.decoding='async';img.alt='相册图片';img.src=imgs[cursor];frag.appendChild(img);}grid.appendChild(frag);if(cursor<imgs.length)setTimeout(appendBatch,16);}appendBatch();return false;}
+  window.addEventListener('xiaoshu-ta-phone-page-change',function(e){if(!e||!e.detail||e.detail.page!=='album')albumRenderGeneration++;});
 
   function openSmsStats(){
     var t=enterApp('xs-phone-stats-host');if(!t)return false;
@@ -18751,8 +18801,8 @@ function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){retur
   }
 
   function callApi(name,args){var api=window.TaPhoneApp||{};var fn=api[name];return typeof fn==='function'?fn.apply(api,args||[]):false;}
-  function open(key){key=String(key||'');if(key==='collect')return callApi('showCollectApp',['chat']);if(key==='moments')return callApi('openPhoneMoments');if(key==='album')return renderAlbum();if(key==='camera')return callApi('renderCameraWallpaper');if(key==='phone'||key==='call')return callApi('renderCallRecords');if(key==='sms')return openSmsStats();return false;}
-  function showTaPhoneTab(t){if(t==='moments')return callApi('showCollectApp',['moments']);return callApi('showCollectApp',['chat']);}
+  function open(key){key=String(key||'');notifyPhonePageChange(key);if(key==='collect')return callApi('showCollectApp',['chat']);if(key==='moments')return callApi('openPhoneMoments');if(key==='album')return renderAlbum();if(key==='camera')return callApi('renderCameraWallpaper');if(key==='phone'||key==='call')return callApi('renderCallRecords');if(key==='sms')return openSmsStats();return false;}
+  function showTaPhoneTab(t){notifyPhonePageChange(t==='moments'?'moments':'collect');if(t==='moments')return callApi('showCollectApp',['moments']);return callApi('showCollectApp',['chat']);}
   function showSystemApp(t){var map={'收藏':'collect','朋友圈':'moments','相册':'album','相机':'camera','电话':'phone','短信':'sms'};return open(map[String(t||'')]||String(t||''));}
   function hit(ev){var b=ev.target&&ev.target.closest&&ev.target.closest('#ta-phone-container [data-clean-app]');if(!b)return;ev.preventDefault();ev.stopPropagation();open(b.getAttribute('data-clean-app'));return false;}
   // 随机收藏：每累计随机 3–7 条符合条件的普通文字消息，收藏触发间隔的最后一条。
@@ -18838,10 +18888,10 @@ window.__xiaoshuTaPhoneCollectionsV2=true;
 var api=window.TaPhoneApp, U=api&&api.shared;
 if(!api||!U) return;
 var esc=U.escapeHTML, fmt=U.formatDateTime, enterApp=U.enterApp;
-function hasVisibleContent(item){if(!item)return false;if(U.contentImagesFromRaw(item.content).length)return true;return !!U.stripHTML(item.content);}
-function renderCollectedContent(item){var raw=String(item.content||''),imgs=U.contentImagesFromRaw(raw),txt=U.stripHTML(raw);return (txt?'<div class="xs-clean-text">'+esc(txt)+'</div>':'')+(imgs.length?'<div class="xs-clean-images">'+imgs.map(function(src){return '<img src="'+esc(src)+'">';}).join('')+'</div>':'');}
-function collectItemHTML(item,type){var jump=type==='chat'?'<button type="button" class="xs-collection-jump" data-collection-message-id="'+esc(item&&item.messageId||'')+'" data-collection-message-content="'+esc(item&&item.content||'')+'" data-collection-message-time="'+esc(item&&item.originalTime||item&&item.time||'')+'">查看原消息</button>':'';return '<div class="xs-clean-item"><div class="xs-clean-person">'+U.avatarHTML()+'<div><div class="xs-clean-name">'+esc(U.myName())+'</div><div class="xs-clean-time">'+esc(fmt(item.originalTime||item.time||item.collectedTime))+'</div></div></div>'+renderCollectedContent(item)+jump+'</div>'; }
-function renderCollect(type){var t=enterApp();if(!t)return false;type=type||'chat';var data=U.collections(),raw=(data[type]||[]).slice().sort(function(a,b){return (b.collectedTime||0)-(a.collectedTime||0);}),arr=raw.filter(hasVisibleContent),removed=raw.length-arr.length;t.innerHTML='<div class="xs-clean-tabs"><button class="xs-clean-tab '+(type==='chat'?'active':'')+'" data-tab="chat">聊天收藏</button><button class="xs-clean-tab '+(type==='moments'?'active':'')+'" data-tab="moments">朋友圈收藏</button></div>'+(removed?'<div class="xs-clean-time" style="margin:-12px 0 14px;">已隐藏 '+removed+' 条空收藏</div>':'')+'<div class="xs-clean-list">'+(arr.length?arr.map(function(item){return collectItemHTML(item,type);}).join(''):'<div class="xs-clean-empty">暂无收藏</div>')+'</div>';t.querySelectorAll('.xs-clean-tab').forEach(function(b){b.onclick=function(){return renderCollect(b.dataset.tab);};});t.querySelectorAll('.xs-collection-jump').forEach(function(b){b.onclick=async function(){var id=b.getAttribute('data-collection-message-id'),content=b.getAttribute('data-collection-message-content')||'',time=b.getAttribute('data-collection-message-time')||'';try{if(window.TaPhoneApp&&typeof window.TaPhoneApp.hideTaPhone==='function')window.TaPhoneApp.hideTaPhone();if(typeof window.xiaoshuEnsureStatsModule==='function')await window.xiaoshuEnsureStatsModule();if(typeof window.xiaoshuJumpToMessageFromCollection==='function')await window.xiaoshuJumpToMessageFromCollection(id,content,time);else if(typeof showNotification==='function')showNotification('暂时无法定位原消息','info',2500);}catch(e){if(typeof showNotification==='function')showNotification('原消息定位失败','info',2500);}};});return false;}
+function inspectCollectionItem(item){if(!item)return null;var raw=String(item.content||''),imgs=U.contentImagesFromRaw(raw),txt=U.stripHTML(raw);return{item:item,images:imgs,text:txt};}
+function renderCollectedContent(entry){return (entry.text?'<div class="xs-clean-text">'+esc(entry.text)+'</div>':'')+(entry.images.length?'<div class="xs-clean-images">'+entry.images.map(function(src){return '<img loading="lazy" decoding="async" src="'+esc(src)+'">';}).join('')+'</div>':'');}
+function collectItemHTML(entry,type){var item=entry.item,jump=type==='chat'?'<button type="button" class="xs-collection-jump" data-collection-message-id="'+esc(item&&item.messageId||'')+'" data-collection-message-content="'+esc(item&&item.content||'')+'" data-collection-message-time="'+esc(item&&item.originalTime||item&&item.time||'')+'">查看原消息</button>':'';return '<div class="xs-clean-item"><div class="xs-clean-person">'+U.avatarHTML()+'<div><div class="xs-clean-name">'+esc(U.myName())+'</div><div class="xs-clean-time">'+esc(fmt(item.originalTime||item.time||item.collectedTime))+'</div></div></div>'+renderCollectedContent(entry)+jump+'</div>'; }
+function renderCollect(type){var t=enterApp();if(!t)return false;type=type||'chat';var data=U.collections(),raw=(data[type]||[]).slice().sort(function(a,b){return (b.collectedTime||0)-(a.collectedTime||0);}),prepared=raw.map(inspectCollectionItem).filter(Boolean),arr=prepared.filter(function(entry){return entry.images.length>0||!!entry.text;}),removed=raw.length-arr.length;t.innerHTML='<div class="xs-clean-tabs"><button class="xs-clean-tab '+(type==='chat'?'active':'')+'" data-tab="chat">聊天收藏</button><button class="xs-clean-tab '+(type==='moments'?'active':'')+'" data-tab="moments">朋友圈收藏</button></div>'+(removed?'<div class="xs-clean-time" style="margin:-12px 0 14px;">已隐藏 '+removed+' 条空收藏</div>':'')+'<div class="xs-clean-list">'+(arr.length?arr.map(function(entry){return collectItemHTML(entry,type);}).join(''):'<div class="xs-clean-empty">暂无收藏</div>')+'</div>';t.querySelectorAll('.xs-clean-tab').forEach(function(b){b.onclick=function(){return renderCollect(b.dataset.tab);};});t.querySelectorAll('.xs-collection-jump').forEach(function(b){b.onclick=async function(){var id=b.getAttribute('data-collection-message-id'),content=b.getAttribute('data-collection-message-content')||'',time=b.getAttribute('data-collection-message-time')||'';try{if(window.TaPhoneApp&&typeof window.TaPhoneApp.hideTaPhone==='function')window.TaPhoneApp.hideTaPhone();if(typeof window.xiaoshuEnsureStatsModule==='function')await window.xiaoshuEnsureStatsModule();if(typeof window.xiaoshuJumpToMessageFromCollection==='function')await window.xiaoshuJumpToMessageFromCollection(id,content,time);else if(typeof showNotification==='function')showNotification('暂时无法定位原消息','info',2500);}catch(e){if(typeof showNotification==='function')showNotification('原消息定位失败','info',2500);}};});return false;}
 api.showCollectApp=renderCollect;
 })();
 </script>
@@ -18853,8 +18903,10 @@ var api=window.TaPhoneApp, U=api&&api.shared;
 if(!api||!U) return;
 var esc=U.escapeHTML, fmt=U.formatDateTime;
 function momentText(p){return U.stripHTML(p&&(p.text||p.content||p.body||p.desc||p.message||''));}
-function hasVisibleMoment(p){return !!(momentText(p)||U.postImages(p).length);}
-function renderPhoneMoments(){var t=U.enterApp();if(!t)return false;var raw=U.circleStore().slice().sort(function(a,b){return (new Date(b.ts||b.time||b.timestamp||b.createdAt||0))-(new Date(a.ts||a.time||a.timestamp||a.createdAt||0));}),posts=raw.filter(hasVisibleMoment),hidden=raw.length-posts.length;t.innerHTML=(hidden?'<div class="xs-clean-time" style="margin:0 0 14px;">已隐藏 '+hidden+' 条空动态</div>':'')+'<div class="xs-clean-list">'+(posts.length?posts.map(function(p){var txt=momentText(p),imgs=U.postImages(p),tm=p.ts||p.time||p.timestamp||p.createdAt;return '<div class="xs-clean-item"><div class="xs-clean-person">'+U.avatarHTML()+'<div><div class="xs-clean-name">'+esc(U.myName())+'</div><div class="xs-clean-time">'+esc(fmt(tm))+'</div></div></div>'+(txt?'<div class="xs-clean-text">'+esc(txt)+'</div>':'')+(imgs.length?'<div class="xs-clean-images">'+imgs.map(function(src){return '<img src="'+esc(src)+'">';}).join('')+'</div>':'')+'</div>';}).join(''):'<div class="xs-clean-empty">暂无动态</div>')+'</div>';return false;}
+var momentsRenderGeneration=0;
+function inspectMoment(p){return{post:p,text:momentText(p),images:U.postImages(p),time:p.ts||p.time||p.timestamp||p.createdAt};}
+function renderPhoneMoments(){var t=U.enterApp();if(!t)return false;var raw=U.circleStore().slice().sort(function(a,b){return (new Date(b.ts||b.time||b.timestamp||b.createdAt||0))-(new Date(a.ts||a.time||a.timestamp||a.createdAt||0));}),prepared=raw.map(inspectMoment),posts=prepared.filter(function(x){return !!(x.text||x.images.length);}),hidden=raw.length-posts.length,generation=++momentsRenderGeneration;t.innerHTML=(hidden?'<div class="xs-clean-time" style="margin:0 0 14px;">已隐藏 '+hidden+' 条空动态</div>':'');var list=document.createElement('div');list.className='xs-clean-list';t.appendChild(list);if(!posts.length){list.innerHTML='<div class="xs-clean-empty">暂无动态</div>';return false;}var cursor=0;function appendBatch(){if(generation!==momentsRenderGeneration||!list.isConnected)return;var frag=document.createDocumentFragment(),end=Math.min(posts.length,cursor+20);for(;cursor<end;cursor++){var entry=posts[cursor],p=entry.post,card=document.createElement('div');card.className='xs-clean-item';var html='<div class="xs-clean-person">'+U.avatarHTML()+'<div><div class="xs-clean-name">'+esc(U.myName())+'</div><div class="xs-clean-time">'+esc(fmt(entry.time))+'</div></div></div>'+(entry.text?'<div class="xs-clean-text">'+esc(entry.text)+'</div>':'')+(entry.images.length?'<div class="xs-clean-images">'+entry.images.map(function(src){return '<img loading="lazy" decoding="async" src="'+esc(src)+'">';}).join('')+'</div>':'');card.innerHTML=html;frag.appendChild(card);}list.appendChild(frag);if(cursor<posts.length)setTimeout(appendBatch,16);}appendBatch();return false;}
+window.addEventListener('xiaoshu-ta-phone-page-change',function(e){if(!e||!e.detail||e.detail.page!=='moments')momentsRenderGeneration++;});
 api.showPhoneMoments=renderPhoneMoments;
 api.openPhoneMoments=renderPhoneMoments;
 })();
@@ -20865,7 +20917,6 @@ return false;
 window.xiaoshuUnmountStatsFromTaPhone=function(){return closeStatsModal(false);};
 window.xiaoshuOpenStatsInTaPhone=async function(host){
 state.tab='stats';
-await refreshData();
 var modal=$('stats-modal');
 host=host||$('xs-clean-phone-app');
 if(!modal||!host)return false;

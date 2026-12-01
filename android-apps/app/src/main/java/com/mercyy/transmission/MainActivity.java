@@ -437,6 +437,15 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void notifyCallLifecycle(String functionName, String reason) {
+        if (webView == null || functionName == null) return;
+        String js = "(function(){try{var fn=window['" + functionName + "'];"
+                + "if(typeof fn==='function')fn('" + reason + "');}"
+                + "catch(error){console.warn('[ChuanXunCallState] lifecycle hook failed',error);}})();";
+        try { webView.evaluateJavascript(js, null); }
+        catch (Exception error) { Log.w("ChuanXunCallState", "Unable to notify WebView call lifecycle", error); }
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
@@ -445,11 +454,18 @@ public class MainActivity extends Activity {
             webView.onResume();
             applySystemFontFamilies(webView.getSettings());
             webView.getSettings().setTextZoom(getSystemTextZoom());
+            // If the renderer survived, restore the active call UI and timer.
+            // If it was recreated, the page's own pageshow/session-ready hooks do this later.
+            notifyCallLifecycle("xiaoshuResumeActiveCall", "android-onResume");
         }
     }
 
     @Override
     protected void onPause() {
+        // Ask the page to persist its active-call snapshot before pausing the WebView.
+        // The snapshot is also written at call-state transitions, so this hook is a final flush.
+        // It contains only simulated-call state, not media data.
+        notifyCallLifecycle("xiaoshuPersistActiveCall", "android-onPause");
         if (webView != null) webView.onPause();
         super.onPause();
     }

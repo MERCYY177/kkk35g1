@@ -53,3 +53,22 @@
 ## 当前结论
 
 本次已完成可在当前环境中执行的源码修复和自动化验证，但尚不满足“可宣布最终完成”的全部条件。特别是 Android APK 尚未重建、未进行设备安装/半小时后台真机测试和六入口测试，且没有原设备日志，无法确认具体设备的后台进程回收时序。请将此 ZIP 视为**修复候选源码**，不是已经完成真机验收的最终发布版。
+
+## 本次补充：头像与壁纸图片可靠性修复
+
+- 新增 `user-image-pipeline.js`，作为头像、锁屏壁纸和 TA 手机壁纸共用的图片处理入口。按文件真实签名识别格式，不只相信扩展名或 MIME；拒绝损坏/伪装文件；限制原图 16 MiB、像素总量和目标尺寸。
+- 图片进入界面前先用 WebView `Image` 实际解码。静态图按头像/壁纸不同尺寸与字节上限压缩，Canvas 输出再次解码并抽样比较原图；明显黑图、空图或异常输出不会覆盖原图。遇到 Canvas 不可用时，仅在原图仍在大小限制内且可解码时才安全回退。
+- GIF/APNG/动画 WebP 不经过 Canvas，避免静默变成单帧；透明 PNG/WebP 只在压缩输出经过有效性/视觉校验后才保存。动态图片超过限制时明确提示，不会假装保存成功。
+- 头像和锁屏壁纸在显示/更新设置前先写入严格 IndexedDB 并回读校验；头像同步镜像和设置保存失败时执行回滚并向用户显示错误，不再吞掉异常后提示成功。
+- 锁屏壁纸与 TA 手机壁纸不再把多 MB 图片重复写入 localStorage/sessionStorage；旧版本遗留图片会在读取时重新解码、迁移到 IndexedDB，成功后清理旧副本。渐变预设仍保留原有存储方式。
+- 新增 `tests/user-image-persistence-regression.test.js` 与 `tests/user-image-browser-regression.py`，覆盖三个上传入口、真实 Chromium 解码/压缩、透明图、动图、壁纸存储回读、损坏写入拒绝及黑 Canvas 回退。
+
+## 更新后的完整测试结果
+
+- `node --test tests/*.test.js`：92/92 通过。
+- `python3 tests/check_html_scripts.py`：77 个内联脚本块语法通过。
+- `python3 tests/audit_local_android_project.py`：22/22 通过。
+- `python3 tests/real-image-browser-regression.py`：通过。
+- `python3 tests/user-image-browser-regression.py`：通过，包含 Chromium 真实解码、IndexedDB round-trip、损坏写入拒绝及壁纸压缩。
+
+**图片功能验收边界：**上述浏览器测试不等同于目标手机的 Android WebView 真机测试；尚未在用户手机上验证图库/相机选图、头像主页与聊天多处同步、壁纸重启后读取、低存储空间/IndexedDB 被系统清理等场景。Android 构建环境仍缺 Gradle、SDK、Build Tools 和 ADB，因此没有生成新 APK。此交付仍是已通过自动化测试的修复候选源码包，不宣称真机最终验收完成。

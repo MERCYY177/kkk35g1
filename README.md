@@ -64,3 +64,15 @@ python3 tests/real-image-browser-regression.py
 ## 重要验收边界
 
 本包是经过源码与自动化测试的修复候选，不应误认为已经通过华为/Android 真机验收。当前尚未完成：真实设备半小时后台/进程回收后恢复验证、六个 TA 手机入口的压力/稳定性验收、Android 三 APK 构建和安装验证，以及在实际接收设备上对原图发送—接收—持久化—重新打开的端到端验收。由于没有原设备崩溃日志，Android 退出问题的设备侧最终触发原因仍不能宣称已完全定案。
+
+## 头像与壁纸图片存储
+
+头像、锁屏壁纸和 TA 手机壁纸统一经过 `user-image-pipeline.js`：识别文件实际格式、限制原图大小/像素、实际解码、压缩后再次解码并抽样校验，再写入 IndexedDB 并回读验证。GIF/APNG/动画 WebP 不经过 Canvas，避免动画丢失；透明图片只有在压缩输出验证通过后才采用。锁屏壁纸和 TA 手机壁纸的图片数据不再重复写入 localStorage/sessionStorage，旧版副本会在成功迁移到 IndexedDB 后清理。头像同步或设置保存失败会回滚并显示错误。
+
+额外测试：
+
+```bash
+python3 tests/user-image-browser-regression.py
+```
+
+该测试需要 Python Playwright 与 Chromium，覆盖 JPEG、PNG 透明通道、GIF 动画、WebP、IndexedDB 写入回读和损坏数据拒绝；仍不能替代目标 Android 手机上的选图与重启验收。

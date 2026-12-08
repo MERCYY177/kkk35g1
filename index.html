@@ -197,6 +197,7 @@ global.XiaoshuImageFormat={detectBytes:detectBytes,inspectFile:inspectFile,norma
 })(window);</script>
 <script src="media-core.js"></script>
 <script src="custom-font-manager.js"></script>
+<script src="user-image-pipeline.js"></script>
 <script id="xiaoshu-strict-media-runtime-v1">(function(global){
 'use strict';
 var core=global.XiaoshuMediaCore;
@@ -18947,62 +18948,85 @@ function cssUrl(v){return /gradient\(/i.test(String(v))?String(v):'url("'+String
   }
   function wallpaperValueSync(){
     if(window.__xsTaPhoneWallpaperRuntimeV14) return window.__xsTaPhoneWallpaperRuntimeV14;
-    var v='';
-    try{v=sessionStorage.getItem(RUNTIME_KEY)||'';}catch(e){}
-    if(v) return v;
-    v=loadJSON(WALLPAPER_KEY,null);
-    if(v) return String(v);
-    return rawGet(WALLPAPER_KEY);
+    var value='';
+    try{value=sessionStorage.getItem(RUNTIME_KEY)||'';}catch(e){}
+    if(/^linear-gradient\(/i.test(value)) return value;
+    // Image payloads are intentionally never loaded synchronously from local/session storage.
+    // They are fetched from IndexedDB and decoded before they are applied.
+    try{value=rawGet(WALLPAPER_KEY);}catch(e){value='';}
+    return /^linear-gradient\(/i.test(value)?value:'';
   }
   function loadWallpaperAsync(cb){
-    var sync=wallpaperValueSync();
-    if(sync){cb(sync);return;}
-    if(window.localforage&&localforage.getItem){
-      try{localforage.getItem(WALLPAPER_KEY).then(function(v){if(v){window.__xsTaPhoneWallpaperRuntimeV14=String(v); cb(String(v));}}).catch(function(){});}catch(e){}
+    var pipeline=window.XiaoshuUserImagePipeline;
+    var delivered=false;
+    function deliverGradient(value){
+      value=String(value||'');
+      if(!/^linear-gradient\(/i.test(value))return false;
+      window.__xsTaPhoneWallpaperRuntimeV14=value;
+      if(typeof cb==='function')cb(value);
+      delivered=true;
+      return true;
     }
+    async function validateAndMigrate(value,source){
+      value=String(value||'');
+      if(!value)return false;
+      if(deliverGradient(value))return true;
+      if(!/^data:image\//i.test(value))return false;
+      if(!pipeline||typeof pipeline.prepareDataUrl!=='function'||typeof pipeline.putVerified!=='function')throw new Error('本地图片处理模块未加载');
+      // Legacy image strings are compressed/decoded again, then committed to strict IndexedDB.
+      var prepared=await pipeline.prepareDataUrl(value,'wallpaper');
+      await pipeline.putVerified(WALLPAPER_KEY,prepared.dataUrl,{kind:'wallpaper',maxBytes:2600*1024});
+      try{localStorage.removeItem(WALLPAPER_KEY);sessionStorage.removeItem(RUNTIME_KEY);}catch(_e){}
+      window.__xsTaPhoneWallpaperRuntimeV14=prepared.dataUrl;
+      if(typeof cb==='function')cb(prepared.dataUrl);
+      delivered=true;
+      console.info('[ta-phone-wallpaper] image loaded and verified',source||'legacy',prepared.bytes);
+      return true;
+    }
+    var sync=wallpaperValueSync();
+    if(sync)deliverGradient(sync);
+    (async function(){
+      try{
+        var stored=null;
+        if(window.localforage&&typeof localforage.getItem==='function')stored=await localforage.getItem(WALLPAPER_KEY);
+        if(stored){
+          try{
+            var checked=await pipeline.validateDataUrl(String(stored),{maxBytes:2600*1024});
+            window.__xsTaPhoneWallpaperRuntimeV14=checked.dataUrl;
+            if(typeof cb==='function')cb(checked.dataUrl);
+            delivered=true;
+            return;
+          }catch(error){
+            console.warn('[ta-phone-wallpaper] IndexedDB wallpaper invalid; trying legacy copy',error);
+          }
+        }
+        // Upgrade old installations whose wallpaper was duplicated in localStorage/sessionStorage.
+        var legacy='';
+        try{legacy=sessionStorage.getItem(RUNTIME_KEY)||'';}catch(_e){}
+        if(!legacy){try{legacy=rawGet(WALLPAPER_KEY);}catch(_e){}}
+        if(legacy)await validateAndMigrate(legacy,'legacy-storage');
+      }catch(error){
+        console.error('[ta-phone-wallpaper] wallpaper restore failed',error);
+        if(typeof window.showNotification==='function')window.showNotification(error&&error.message?error.message:'TA 手机壁纸读取失败，请重新选择图片','warning');
+      }
+    })();
+    return delivered;
   }
-  function applyStoredWallpaper(){loadWallpaperAsync(syncWallpaperVariable);}
+
   function drawToDataURL(img,w,h,q){
     var canvas=document.createElement('canvas'); canvas.width=w; canvas.height=h;
     var ctx=canvas.getContext('2d'); ctx.drawImage(img,0,0,w,h);
     return canvas.toDataURL('image/jpeg',q);
   }
   function compressImage(file,done,fail){
-    var core=window.XiaoshuImageFormat;
-    var inspect=core&&core.inspectFile?core.inspectFile(file):Promise.resolve(null);
-    inspect.then(function(info){
-      var reader=new FileReader();
-      reader.onerror=function(){if(fail)fail('读取失败');};
-      reader.onabort=function(){if(fail)fail('读取已取消');};
-      reader.onload=function(){
-        var raw=String(reader.result||'');
-        if(core&&core.normalizeDataUrl)raw=core.normalizeDataUrl(raw,info,file);
-        if(!/^data:image\//i.test(raw)){if(fail)fail('图片格式无法识别');return;}
-        // Wallpaper display is still image-based; preserve every non-JPEG source format.
-        if(!(info&&info.isJpeg)){done(raw);return;}
-        var img=new Image();
-        img.onload=function(){
-          try{
-            var w=img.naturalWidth||img.width,h=img.naturalHeight||img.height;
-            if(!w||!h){done(raw);return;}
-            var plans=[{max:1100,q:.74,limit:900*1024},{max:900,q:.68,limit:720*1024},{max:720,q:.62,limit:540*1024},{max:540,q:.58,limit:390*1024}],best='';
-            var scale=Math.min(1,8192/w,8192/h,Math.sqrt(16000000/(w*h)));
-            for(var i=0;i<plans.length;i++){
-              var plan=plans[i],ratio=Math.min(scale,plan.max/Math.max(w,h));
-              var cw=Math.max(1,Math.floor(w*ratio)),ch=Math.max(1,Math.floor(h*ratio));
-              var out=drawToDataURL(img,cw,ch,plan.q);best=out||best;
-              var outBytes=core&&core.byteLength?core.byteLength(out):0;
-              if(/^data:image\/jpeg;base64,/i.test(out||'')&&outBytes>0&&outBytes<(Number(file.size)||0)){done(out);return;}
-            }
-            done(raw);
-          }catch(_error){done(raw);}
-        };
-        img.onerror=function(){done(raw);};
-        img.src=raw;
-      };
-      try{reader.readAsDataURL(file);}catch(error){if(fail)fail(error&&error.message||'读取失败');}
-    }).catch(function(error){if(fail)fail(error&&error.message||'图片识别失败');});
+    var pipeline=window.XiaoshuUserImagePipeline;
+    if(!pipeline||typeof pipeline.prepareFile!=='function'){if(fail)fail('图片处理模块未加载，请重新打开应用');return;}
+    pipeline.prepareFile(file,{kind:'wallpaper'}).then(function(prepared){
+      if(!prepared||!prepared.dataUrl)throw new Error('图片处理结果为空');
+      if(done)done(prepared.dataUrl);
+    }).catch(function(error){if(fail)fail(error&&error.message||'图片读取或压缩失败');});
   }
+
   function setPreviewNode(preview,val,txt){
     if(!preview) return;
     if(val){
@@ -19017,19 +19041,34 @@ function cssUrl(v){return /gradient\(/i.test(String(v))?String(v):'url("'+String
       preview.textContent=txt||'还没有选择图片';
     }
   }
-  function saveWallpaper(val,cb){
-    window.__xsTaPhoneWallpaperRuntimeV14=val;
-    storeSession(RUNTIME_KEY,val);
-    var localOk=storeRaw(WALLPAPER_KEY,val);
-    if(localOk){if(cb)cb('已应用并保存为 TA 手机壁纸。返回手机首页就能看到。');return;}
-    if(window.localforage&&localforage.setItem){
-      try{
-        localforage.setItem(WALLPAPER_KEY,val).then(function(){if(cb)cb('已应用并保存为 TA 手机壁纸。返回手机首页就能看到。');}).catch(function(){if(cb)cb('已应用到本次页面，但浏览器本地保存失败。');});
-        return;
-      }catch(e){}
+  async function saveWallpaper(val,cb){
+    val=String(val||'');
+    try {
+      if(!val) throw new Error('壁纸内容为空');
+      if(/^data:image\//i.test(val)){
+        var pipeline=window.XiaoshuUserImagePipeline;
+        if(!pipeline||typeof pipeline.putVerified!=='function')throw new Error('本地图片存储模块未加载');
+        await pipeline.putVerified(WALLPAPER_KEY,val,{kind:'wallpaper',maxBytes:2600*1024});
+        // Do not duplicate multi-megabyte image strings into localStorage/sessionStorage.
+        try{localStorage.removeItem(WALLPAPER_KEY);sessionStorage.removeItem(RUNTIME_KEY);}catch(_e){}
+      }else if(/^linear-gradient\(/i.test(val)){
+        localStorage.setItem(WALLPAPER_KEY,val);
+        if(localStorage.getItem(WALLPAPER_KEY)!==val)throw new Error('壁纸预设保存校验失败');
+        if(window.localforage){await localforage.setItem(WALLPAPER_KEY,val);var check=await localforage.getItem(WALLPAPER_KEY);if(check!==val)throw new Error('壁纸预设数据库校验失败');}
+      }else{
+        throw new Error('壁纸格式无效');
+      }
+      window.__xsTaPhoneWallpaperRuntimeV14=val;
+      syncWallpaperVariable(val);
+      if(cb)cb('已保存并校验壁纸。返回 TA 手机首页即可看到。');
+      return true;
+    }catch(error){
+      console.error('[ta-phone-wallpaper] save failed',error);
+      if(cb)cb(error&&error.message||'壁纸保存失败，请重试');
+      return false;
     }
-    if(cb)cb('已应用到本次页面，但浏览器本地保存失败。');
   }
+
   function renderCamera(){
     var t=enterApp('xs-phone-camera-app'); if(!t) return false;
     t.innerHTML='<div class="xs-camera-panel">'+
@@ -19060,14 +19099,14 @@ function cssUrl(v){return /gradient\(/i.test(String(v))?String(v):'url("'+String
     };
     if(apply) apply.onclick=function(){
       if(!candidate){if(status) status.textContent='先选择图片。';return;}
-      syncWallpaperVariable(candidate);
-      saveWallpaper(candidate,function(msg){if(status) status.textContent=msg;});
+      if(apply)apply.disabled=true;
+      saveWallpaper(candidate,function(msg){if(status) status.textContent=msg; if(apply)apply.disabled=false;});
     };
     t.querySelectorAll('[data-xs-wp]').forEach(function(b){
       b.onclick=function(){
         var v=b.getAttribute('data-xs-wp')||'';
         if(!v){removeStored(); setPreviewNode(preview,'','已恢复默认背景'); if(status) status.textContent='已恢复默认背景。'; syncWallpaperVariable('');}
-        else{setPreviewNode(preview,v); syncWallpaperVariable(v); saveWallpaper(v,function(msg){if(status) status.textContent=msg;});}
+        else{setPreviewNode(preview,v); saveWallpaper(v,function(msg){if(status) status.textContent=msg;});}
       };
     });
     return false;
@@ -21160,9 +21199,20 @@ return Promise.resolve(raw);
 } catch(e) { return Promise.resolve(null); }
 }
 function lfSet(key, value){
-try { if (window.localforage) return window.localforage.setItem(key, value); } catch(e) {}
-try { localStorage.setItem(key, key === PRESETS_KEY ? JSON.stringify(value) : value); } catch(e) {}
-return Promise.resolve(value);
+if (key === IMAGE_KEY && /^data:image\//i.test(String(value||''))) {
+  var pipeline = window.XiaoshuUserImagePipeline;
+  if (!pipeline || typeof pipeline.putVerified !== 'function') return Promise.reject(new Error('图片存储模块未加载'));
+  return pipeline.putVerified(key, String(value), {kind:'wallpaper', maxBytes:2600*1024}).then(function(result){
+    try { localStorage.removeItem(IMAGE_KEY); } catch(_e) {}
+    try { localStorage.removeItem(LEGACY_LOCAL_IMAGE_KEY); } catch(_e) {}
+    return value;
+  });
+}
+if (window.localforage) return window.localforage.setItem(key, value).then(function(){
+  return window.localforage.getItem(key).then(function(check){ if (JSON.stringify(check)!==JSON.stringify(value)) throw new Error('壁纸设置写入校验失败'); return value; });
+});
+try { localStorage.setItem(key, key === PRESETS_KEY ? JSON.stringify(value) : value); if (localStorage.getItem(key) !== (key === PRESETS_KEY ? JSON.stringify(value) : value)) throw new Error('localStorage verification failed'); return Promise.resolve(value); }
+catch(error) { return Promise.reject(error); }
 }
 function lfRemove(key){
 try { if (window.localforage) return window.localforage.removeItem(key); } catch(e) {}
@@ -21177,36 +21227,46 @@ try { localStorage.setItem(MODE_KEY, mode); } catch(e) {}
 }
 async function migrateLegacyStorage(){
 var image = await lfGet(IMAGE_KEY);
+var imageFound = !!image;
+var legacyImageKey = '';
 if (!image) {
-for (var i=0; i<LEGACY_IMAGE_KEYS.length; i++) {
-image = await lfGet(LEGACY_IMAGE_KEYS[i]);
-if (image) break;
+  for (var i=0; i<LEGACY_IMAGE_KEYS.length; i++) {
+    image = await lfGet(LEGACY_IMAGE_KEYS[i]);
+    if (image) { legacyImageKey = LEGACY_IMAGE_KEYS[i]; break; }
+  }
+  if (!image) {
+    try { image = localStorage.getItem(LEGACY_LOCAL_IMAGE_KEY) || ''; if(image)legacyImageKey=LEGACY_LOCAL_IMAGE_KEY; } catch(e) {}
+  }
 }
-if (!image) {
-try { image = localStorage.getItem(LEGACY_LOCAL_IMAGE_KEY) || ''; } catch(e) {}
-}
-if (image) await lfSet(IMAGE_KEY, image);
+if (image) {
+  var pipeline = window.XiaoshuUserImagePipeline;
+  if (!pipeline || typeof pipeline.prepareDataUrl !== 'function') throw new Error('壁纸图片处理模块未加载');
+  var prepared = await pipeline.prepareDataUrl(String(image), 'wallpaper');
+  await pipeline.putVerified(IMAGE_KEY, prepared.dataUrl, {kind:'wallpaper', maxBytes:2600*1024});
+  image = prepared.dataUrl;
+  try { localStorage.removeItem(IMAGE_KEY); localStorage.removeItem(LEGACY_LOCAL_IMAGE_KEY); } catch(e) {}
+  if (legacyImageKey && LEGACY_IMAGE_KEYS.indexOf(legacyImageKey)>=0) await lfRemove(legacyImageKey);
 }
 var merged = [];
 var currentPresets = await lfGet(PRESETS_KEY);
 var legacyPresets = await lfGet(LEGACY_PRESETS_KEY);
 [currentPresets, legacyPresets].forEach(function(list){
-if (!Array.isArray(list)) return;
-list.forEach(function(url){ if (url && merged.indexOf(url) === -1) merged.push(url); });
+  if (!Array.isArray(list)) return;
+  list.forEach(function(url){ if (url && merged.indexOf(url) === -1) merged.push(url); });
 });
 if (merged.length) await lfSet(PRESETS_KEY, merged.slice(-10));
 try {
-var mode = localStorage.getItem(MODE_KEY) || '';
-var legacyMode = localStorage.getItem(LEGACY_MODE_KEY) || '';
-if (!mode && legacyMode.indexOf('preset:') === 0) setMode(legacyMode.slice(7));
-else if (!mode && legacyMode === 'custom' && image) setMode('custom');
-localStorage.removeItem(LEGACY_MODE_KEY);
-localStorage.removeItem(LEGACY_LOCAL_IMAGE_KEY);
-localStorage.removeItem('home_bg_sync');
+  var mode = localStorage.getItem(MODE_KEY) || '';
+  var legacyMode = localStorage.getItem(LEGACY_MODE_KEY) || '';
+  if (!mode && legacyMode.indexOf('preset:') === 0) setMode(legacyMode.slice(7));
+  else if (!mode && legacyMode === 'custom' && image) setMode('custom');
+  localStorage.removeItem(LEGACY_MODE_KEY);
+  localStorage.removeItem('home_bg_sync');
 } catch(e) {}
-for (var j=0; j<LEGACY_IMAGE_KEYS.length; j++) await lfRemove(LEGACY_IMAGE_KEYS[j]);
+for (var j=0; j<LEGACY_IMAGE_KEYS.length; j++) { try { await lfRemove(LEGACY_IMAGE_KEYS[j]); } catch(_e) {} }
 await lfRemove(LEGACY_PRESETS_KEY);
 }
+
 function setActivePreset(name){
 document.querySelectorAll('#page-bg-presets .bg-preset').forEach(function(el){
 var active = name === 'custom' ? el.classList.contains('xs-current-wallpaper') : el.dataset.bg === name;
@@ -21248,7 +21308,20 @@ var cssUrl = 'url("' + String(url).replace(/"/g, '\"') + '")';
     var mode = getMode();
     if (mode === 'custom') {
       var url = await lfGet(IMAGE_KEY);
-      if (url && applyImage(url, false)) return;
+      if (url) {
+        try {
+          var pipeline = window.XiaoshuUserImagePipeline;
+          if (!pipeline || typeof pipeline.prepareDataUrl !== 'function' || typeof pipeline.putVerified !== 'function') throw new Error('壁纸图片处理模块未加载');
+          // Always re-decode legacy values and verify the IndexedDB copy before painting.
+          var prepared = await pipeline.prepareDataUrl(String(url), 'wallpaper');
+          await pipeline.putVerified(IMAGE_KEY, prepared.dataUrl, {kind:'wallpaper', maxBytes:2600*1024});
+          try { localStorage.removeItem(IMAGE_KEY); localStorage.removeItem(LEGACY_LOCAL_IMAGE_KEY); } catch(_e) {}
+          if (applyImage(prepared.dataUrl, false)) return;
+        } catch(error) {
+          console.warn('[wallpaper] stored image failed validation or durable write', error);
+          if (typeof window.showNotification === 'function') window.showNotification(error && error.message ? error.message : '保存的壁纸图片无法读取，已暂时恢复默认背景。可以重新上传图片。', 'warning');
+        }
+      }
       setMode('default');
     }
     applyPreset(mode, false);
@@ -21261,23 +21334,29 @@ var cssUrl = 'url("' + String(url).replace(/"/g, '\"') + '")';
     if (input) input.click();
     return false;
   };
-  window.handlePageBgUpload = function(event){
-    var file = event && event.target && event.target.files && event.target.files[0];
+  window.handlePageBgUpload = async function(event){
+    var input = event && event.target;
+    var file = input && input.files && input.files[0];
     if (!file) return false;
-    var reader = new FileReader();
-    reader.onload = function(e){
-      var url = e && e.target && e.target.result;
-      if (!url) return;
-      lfSet(IMAGE_KEY, url).then(function(){
-        applyImage(url, true);
-        renderCustomPresets();
-        if (typeof window.showNotification === 'function') window.showNotification('锁屏壁纸已更新', 'success');
-      });
-    };
-    reader.readAsDataURL(file);
-    try { event.target.value = ''; } catch(e) {}
+    try {
+      var pipeline = window.XiaoshuUserImagePipeline;
+      if (!pipeline || typeof pipeline.prepareFile !== 'function') throw new Error('图片处理模块未加载，请重新打开应用');
+      var prepared = await pipeline.prepareFile(file, {kind:'wallpaper'});
+      await pipeline.putVerified(IMAGE_KEY, prepared.dataUrl, {kind:'wallpaper', maxBytes:2600*1024});
+      setMode('custom');
+      applyImage(prepared.dataUrl, false);
+      renderCustomPresets();
+      try { localStorage.removeItem(IMAGE_KEY); localStorage.removeItem(LEGACY_LOCAL_IMAGE_KEY); } catch(_e) {}
+      if (typeof window.showNotification === 'function') window.showNotification('锁屏壁纸已处理、保存并校验成功', 'success');
+    } catch(error) {
+      console.error('[wallpaper] upload failed', error);
+      if (typeof window.showNotification === 'function') window.showNotification(error && error.message ? error.message : '壁纸保存失败，请换一张图片重试', 'error');
+    } finally {
+      try { if (input) input.value = ''; } catch(_e) {}
+    }
     return false;
   };
+
   window.clearLockscreenWallpaper = function(){
     lfRemove(IMAGE_KEY).then(function(){
       applyPreset('default', true);
@@ -21372,10 +21451,10 @@ if (title) title.textContent = '锁屏壁纸';
 return false;
 };
 async function boot(){
-await migrateLegacyStorage();
+try { await migrateLegacyStorage(); } catch(error) { console.warn('[wallpaper] legacy migration skipped', error); if(typeof window.showNotification==='function')window.showNotification(error&&error.message||'旧壁纸迁移失败，请重新上传壁纸','warning'); }
 markWallpaperSection();
 renderCustomPresets();
-await applyStoredWallpaper();
+try { await applyStoredWallpaper(); } catch(error) { console.warn('[wallpaper] initial apply failed', error); applyPreset('default', false); }
 }
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot, { once:true });
 else boot();
@@ -21415,12 +21494,23 @@ function escapeAttr(value){ return String(value || '').replace(/&/g,'&amp;').rep
     if(/^(https?:\/\/|blob:|file:|content:|data:image\/)/i.test(raw))return raw;
     return '';
   }
-  function saveOnce(){
+  async function saveOnce(){
     try {
-      if (typeof window.saveData === 'function') window.saveData({ skipChatMessages: true });
-      else if (typeof window.throttledSaveData === 'function') window.throttledSaveData();
-    } catch(e) {}
+      var result;
+      if (typeof window.saveData === 'function') result = window.saveData({ skipChatMessages: true });
+      else if (typeof window.throttledSaveData === 'function') result = window.throttledSaveData();
+      if (result && typeof result.then === 'function') result = await result;
+      if (result === false || (result && result.ok === false)) {
+        var details = result && Array.isArray(result.errors) && result.errors.length ? ': ' + result.errors.slice(0,3).join('；') : '';
+        throw new Error('头像设置保存未完成' + details);
+      }
+      return true;
+    } catch(e) {
+      console.warn('[avatar] settings persistence failed', e);
+      throw e;
+    }
   }
+
   function rerenderMessages(){
     try { if (typeof window.renderMessages === 'function') window.renderMessages(true); } catch(e) {}
   }
@@ -21457,7 +21547,7 @@ function writePreview(id, url, fallbackIcon){
     el.replaceChildren();
     var safe = safeAvatarUrl(url);
     if (safe) {
-      var img=document.createElement('img');img.src=safe;img.alt='';img.style.cssText='width:100%;height:100%;object-fit:cover;border-radius:inherit;display:block;';el.appendChild(img);
+      var img=document.createElement('img');img.alt='';img.style.cssText='width:100%;height:100%;object-fit:cover;border-radius:inherit;display:block;';img.onerror=function(){writePreview(id,'',fallbackIcon);};img.src=safe;el.appendChild(img);
     } else {
       var icon=document.createElement('i');icon.className='fas '+(/^(fa-user|fa-user-circle)$/.test(String(fallbackIcon||''))?fallbackIcon:'fa-user');icon.style.cssText='font-size:14px;color:var(--text-secondary);';el.appendChild(icon);
     }
@@ -21475,7 +21565,50 @@ function setChatAvatarDom(which, url){
     var safe=safeAvatarUrl(url);
     if(!el||!safe)return;
     el.replaceChildren();
-    var img=document.createElement('img');img.src=safe;img.alt='avatar';img.style.cssText='width:100%;height:100%;object-fit:cover;border-radius:inherit;display:block;';el.appendChild(img);
+    var img=document.createElement('img');img.alt='avatar';img.style.cssText='width:100%;height:100%;object-fit:cover;border-radius:inherit;display:block;';img.onerror=function(){el.replaceChildren();var icon=document.createElement('i');icon.className='fas '+(which==='me'?'fa-user':'fa-user-circle');el.appendChild(icon);};img.src=safe;el.appendChild(img);
+  }
+  var AVATAR_MAX_STORED_BYTES = 256 * 1024;
+  async function writeAvatarMirrors(which, url, options){
+    options = options || {};
+    var homeKey = 'home_avatar_' + which;
+    var profileKey = 'profile_' + which;
+    var chatKey = sessionStorageKey(avatarSettingKey(which));
+    var oldValues = {};
+    var profile = {};
+    try { profile = JSON.parse(localStorage.getItem(profileKey) || '{}') || {}; } catch(e) { profile = {}; }
+    profile.avatar = url;
+    var pairs = [];
+    if (options.syncHome !== false) pairs.push([homeKey, url], [profileKey, JSON.stringify(profile)]);
+    if (options.syncChat !== false) pairs.push([chatKey, url]);
+    try {
+      pairs.forEach(function(pair){ oldValues[pair[0]] = localStorage.getItem(pair[0]); });
+      for (var i=0;i<pairs.length;i++) {
+        localStorage.setItem(pairs[i][0], pairs[i][1]);
+        if (localStorage.getItem(pairs[i][0]) !== pairs[i][1]) throw new Error('localStorage read-back mismatch: ' + pairs[i][0]);
+      }
+      return { keys: pairs.map(function(pair){return pair[0];}), previous: oldValues };
+    } catch(error) {
+      pairs.forEach(function(pair){
+        try { if (Object.prototype.hasOwnProperty.call(oldValues,pair[0]) && oldValues[pair[0]] !== null) localStorage.setItem(pair[0],oldValues[pair[0]]); else localStorage.removeItem(pair[0]); } catch(_e) {}
+      });
+      throw error;
+    }
+  }
+  async function rollbackAvatarDatabase(snapshots, pipeline){
+    if(!Array.isArray(snapshots)||!snapshots.length||!pipeline)return;
+    for(var i=snapshots.length-1;i>=0;i--){
+      var item=snapshots[i];
+      try{
+        if(item.previous)await pipeline.putVerified(item.key,item.previous,{kind:'avatar-rollback',maxBytes:AVATAR_MAX_STORED_BYTES});
+        else if(typeof pipeline.removeVerified==='function')await pipeline.removeVerified(item.key,{kind:'avatar-rollback'});
+      }catch(error){console.warn('[avatar] IndexedDB rollback failed',item.key,error);}
+    }
+  }
+  async function rollbackAvatarMirrors(snapshot){
+    if (!snapshot || !snapshot.keys) return;
+    snapshot.keys.forEach(function(key){
+      try { var value=snapshot.previous[key]; if(value===null||value===undefined)localStorage.removeItem(key); else localStorage.setItem(key,value); } catch(e) {}
+    });
   }
   async function saveUrl(which, url, options){
     which = normalizeWhich(which);
@@ -21484,41 +21617,80 @@ function setChatAvatarDom(which, url){
     var opts = options || {};
     var syncHome = opts.syncHome !== false;
     var syncChat = opts.syncChat !== false;
+    var pipeline = window.XiaoshuUserImagePipeline;
+    var mirrorSnapshot = null;
+    var databaseSnapshot = [];
+    var s = getSettings();
+    var settingName = avatarSettingKey(which);
+    var previousSetting = s[settingName];
+    try {
+      if (/^data:image\//i.test(url) && opts.preparedImage !== true) {
+        if (!pipeline || typeof pipeline.prepareDataUrl !== 'function') throw new Error('图片校验模块未加载');
+        var prepared = await pipeline.prepareDataUrl(url, 'avatar');
+        if (prepared.bytes > AVATAR_MAX_STORED_BYTES) throw new Error('头像图片仍然过大，请换一张较小的图片');
+        url = prepared.dataUrl;
+      }
+      if (!safeAvatarUrl(url)) throw new Error('头像图片地址无效');
 
-    if (syncHome && typeof window.updateHomeAvatar === 'function') {
-      try { window.updateHomeAvatar(which, url, { syncChat: false, save: false }); } catch(e) {}
-    }
-    if (syncChat) {
-      var s = getSettings();
-      if (which === 'me') s.myAvatar = url;
-      else s.partnerAvatar = url;
-      s.inChatAvatarEnabled = true;
-      setChatAvatarDom(which, url);
-      var key = sessionStorageKey(avatarSettingKey(which));
-      try { localStorage.setItem(key, url); } catch(e) {}
-      try { if (window.localforage) await window.localforage.setItem(key, url); } catch(e) {}
-    }
+      // Write to IndexedDB first and verify by reading the exact value back. Do not
+      // update the visible avatar until both durable and compatibility stores pass.
+      if (/^data:image\//i.test(url)) {
+        if (!pipeline || typeof pipeline.putVerified !== 'function') throw new Error('本地图片存储模块未加载');
+        var keys = [];
+        if (syncHome) keys.push('home_avatar_' + which);
+        if (syncChat) keys.push(sessionStorageKey(avatarSettingKey(which)));
+        for (var i=0;i<keys.length;i++) {
+          var previousImage = null;
+          try { previousImage = await pipeline.getVerified(keys[i], {kind:'avatar-rollback-snapshot', maxBytes:AVATAR_MAX_STORED_BYTES}); }
+          catch(readError) {
+            if (!readError || !/^(VERIFY_FAILED|IMAGE_DATA_INVALID|IMAGE_DECODE_FAILED|IMAGE_OUTPUT_TOO_LARGE)$/.test(String(readError.code||''))) throw readError;
+          }
+          databaseSnapshot.push({key:keys[i],previous:previousImage});
+          await pipeline.putVerified(keys[i], url, {kind:'avatar', maxBytes:AVATAR_MAX_STORED_BYTES});
+        }
+      }
+      if (syncHome || syncChat) mirrorSnapshot = await writeAvatarMirrors(which, url, {syncHome:syncHome,syncChat:syncChat});
 
-    saveOnce();
-    syncUI();
-    if (syncChat) rerenderMessages();
-    if (opts.notify !== false) notify((which === 'me' ? '我的头像' : '对方头像') + '已更新', 'success');
-    return true;
+      if (syncChat) {
+        if (which === 'me') s.myAvatar = url;
+        else s.partnerAvatar = url;
+        s.inChatAvatarEnabled = true;
+      }
+
+      await saveOnce();
+      if (syncHome && typeof window.updateHomeAvatar === 'function') {
+        var homeResult = window.updateHomeAvatar(which, url, { syncChat: false, save: false });
+        if (homeResult === false) throw new Error('主页头像更新失败');
+      }
+      if (syncChat) setChatAvatarDom(which, url);
+      syncUI();
+      if (syncChat) rerenderMessages();
+      if (opts.notify !== false) notify((which === 'me' ? '我的头像' : '对方头像') + '已更新并保存', 'success');
+      return true;
+    } catch(error) {
+      try { if (previousSetting === undefined) delete s[settingName]; else s[settingName] = previousSetting; } catch(_e) {}
+      await rollbackAvatarMirrors(mirrorSnapshot);
+      await rollbackAvatarDatabase(databaseSnapshot, pipeline);
+      syncPreviewImages();
+      notify(error && error.message ? error.message : '头像保存失败，请重试', 'error');
+      console.error('[avatar] save failed', error);
+      return false;
+    }
   }
-  function saveFile(which, file, options){
-    if (!file) return Promise.resolve(false);
-    if (file.size > 4 * 1024 * 1024) {
-      notify('头像图片不要超过 4MB', 'error');
-      return Promise.resolve(false);
+  async function saveFile(which, file, options){
+    if (!file) return false;
+    var pipeline = window.XiaoshuUserImagePipeline;
+    try {
+      if (!pipeline || typeof pipeline.prepareFile !== 'function') throw new Error('图片处理模块未加载，请重新打开应用');
+      var prepared = await pipeline.prepareFile(file, {kind:'avatar'});
+      if (prepared.bytes > AVATAR_MAX_STORED_BYTES) throw new Error('头像图片压缩后仍然过大，请换一张较小的图片');
+      var saveOptions = Object.assign({}, options || {}, {preparedImage:true});
+      return await saveUrl(which, prepared.dataUrl, saveOptions);
+    } catch(error) {
+      notify(error && error.message ? error.message : '头像处理失败，请换一张图片重试', 'error');
+      console.error('[avatar] file preparation failed', error);
+      return false;
     }
-    return new Promise(function(resolve){
-      var reader = new FileReader();
-      reader.onload = function(e){
-        Promise.resolve(saveUrl(which, e && e.target && e.target.result, options)).then(resolve);
-      };
-      reader.onerror = function(){ notify('头像读取失败', 'error'); resolve(false); };
-      reader.readAsDataURL(file);
-    });
   }
 
   function setPreviewShape(shape, radius){

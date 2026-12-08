@@ -81,17 +81,26 @@
         requireAdapter();
         key = String(key || ''); data = String(data || '');
         if (!key || !isDataImage(data)) throw MediaError('INVALID_FORMAT', 'format', new Error('invalid image data'), context);
-        var existed = false;
-        try { existed = (await adapter.getItem(key)) != null; }
+        var previous = null, existed = false;
+        try { previous = await adapter.getItem(key); existed = previous != null; }
         catch (error) { throw classifyMediaError(error, 'open', context); }
+        async function restorePrevious() {
+          try {
+            if (existed) await adapter.setItem(key, previous);
+            else await adapter.removeItem(key);
+          } catch (restoreError) {
+            console.error('[media] rollback failed after an unverified write', { key: key, restoreError: restoreError });
+          }
+          if (existed && isDataImage(previous)) cache[key] = previous;
+          else delete cache[key];
+        }
         try { await adapter.setItem(key, data); }
-        catch (error) { throw classifyMediaError(error, 'write', context); }
+        catch (error) { await restorePrevious(); throw classifyMediaError(error, 'write', context); }
         var check;
         try { check = await adapter.getItem(key); }
-        catch (error) { throw classifyMediaError(error, 'verify', context); }
+        catch (error) { await restorePrevious(); throw classifyMediaError(error, 'verify', context); }
         if (check !== data) {
-          if (!existed) { try { await adapter.removeItem(key); } catch (_) {} }
-          delete cache[key];
+          await restorePrevious();
           throw MediaError('VERIFY_FAILED', 'verify', new Error('stored media differs from source'), context);
         }
         cache[key] = data;

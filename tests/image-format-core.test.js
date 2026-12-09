@@ -97,8 +97,10 @@ test('background gallery upload derives the stored Data URL MIME from file bytes
   assert.ok(start >= 0 && end > start);
   const body = html.slice(start, end);
   assert.match(body, /await formatCore\.inspectFile\(file\)/);
-  assert.match(body, /formatCore\.normalizeDataUrl\(event\.target\.result, info, file\)/);
-  assert.match(body, /type: info\.mime === 'image\/gif' \? 'gif' : 'image'/);
+  assert.match(body, /formatCore\.normalizeDataUrl\(originalDataUrl, info, file\)/);
+  assert.match(body, /originalPayload !== storedPayload/);
+  assert.match(body, /sourceByteLength !== Number\(file\.size\)/);
+  assert.match(body, /type: info\.mime === 'image\/gif' \|\| info\.animated \? 'gif' : 'image'/);
 });
 
 test('counts base64 data URL bytes accurately for post-optimization size checks', () => {

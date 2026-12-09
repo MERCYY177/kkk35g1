@@ -584,8 +584,16 @@ html[data-theme="dark"] #ta-phone-container .xs-collection-jump{background:#1e1e
                 <input accept="image/*" id="bg-gallery-input" style="display: none;" type="file"/>
 </div>
 <div style="font-size:11px;color:var(--text-secondary);margin-bottom:8px;opacity:0.75;line-height:1.5;">
-                支持图片及 GIF 动图。点击 <i class="fas fa-plus" style="font-size:10px;"></i> 添加，点击项目应用。
+                支持图片及 GIF 动图。点击 <i class="fas fa-plus" style="font-size:10px;"></i> 添加，点击项目应用。图片按原文件保存，不重新压缩或重编码。
             </div>
+<div id="chat-background-fit-controls" style="margin:10px 0 12px;padding:10px 12px;border:1px solid var(--border-color);border-radius:12px;background:var(--primary-bg);">
+<div style="font-size:12px;font-weight:650;color:var(--text-primary);margin-bottom:8px;">图片显示方式</div>
+<div style="display:flex;gap:8px;flex-wrap:wrap;">
+<button class="modal-btn modal-btn-primary" id="chat-bg-fit-contain" type="button" style="font-size:12px;padding:7px 12px;">完整显示（不裁切）</button>
+<button class="modal-btn modal-btn-secondary" id="chat-bg-fit-cover" type="button" style="font-size:12px;padding:7px 12px;">铺满屏幕（可能裁切）</button>
+</div>
+<div style="font-size:10px;color:var(--text-secondary);line-height:1.5;margin-top:7px;">完整显示会保留整张图片；铺满屏幕会按屏幕比例放大，可能裁掉边缘。</div>
+</div>
 <div class="bg-gallery" id="background-gallery-list"></div>
 <div style="text-align: center; margin-top: 10px;">
 <button class="modal-btn modal-btn-secondary" id="reset-default-bg" style="font-size: 12px; padding: 6px 12px;">
@@ -947,7 +955,22 @@ html[data-theme="dark"] #ta-phone-container .xs-collection-jump{background:#1e1e
 </div>
 <div class="modal" id="theme-editor-modal">
 <div class="modal-content">
-<div class="modal-title"><i class="fas fa-palette"></i><span>主题编辑器</span></div>
+<div class="modal-title"><i class="fas fa-palette"></i><span>应用主题颜色</span></div>
+<div id="theme-color-presets" style="margin:0 0 14px;padding:12px;border:1px solid var(--border-color);border-radius:14px;background:var(--primary-bg);">
+<div style="font-size:12px;font-weight:700;color:var(--text-primary);margin-bottom:9px;">主题预设</div>
+<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;">
+<button class="theme-color-btn" data-theme="blue" type="button" style="display:flex;align-items:center;gap:7px;justify-content:flex-start;padding:8px 7px;border:1px solid var(--border-color);border-radius:10px;background:var(--secondary-bg);color:var(--text-primary);font-size:11px;cursor:pointer;"><span style="width:16px;height:16px;border-radius:50%;background:#5f8ff7;flex-shrink:0;"></span>蓝色</button>
+<button class="theme-color-btn" data-theme="purple" type="button" style="display:flex;align-items:center;gap:7px;justify-content:flex-start;padding:8px 7px;border:1px solid var(--border-color);border-radius:10px;background:var(--secondary-bg);color:var(--text-primary);font-size:11px;cursor:pointer;"><span style="width:16px;height:16px;border-radius:50%;background:#9a78e8;flex-shrink:0;"></span>紫色</button>
+<button class="theme-color-btn" data-theme="green" type="button" style="display:flex;align-items:center;gap:7px;justify-content:flex-start;padding:8px 7px;border:1px solid var(--border-color);border-radius:10px;background:var(--secondary-bg);color:var(--text-primary);font-size:11px;cursor:pointer;"><span style="width:16px;height:16px;border-radius:50%;background:#36aa7b;flex-shrink:0;"></span>绿色</button>
+<button class="theme-color-btn" data-theme="pink" type="button" style="display:flex;align-items:center;gap:7px;justify-content:flex-start;padding:8px 7px;border:1px solid var(--border-color);border-radius:10px;background:var(--secondary-bg);color:var(--text-primary);font-size:11px;cursor:pointer;"><span style="width:16px;height:16px;border-radius:50%;background:#e56f93;flex-shrink:0;"></span>粉色</button>
+<button class="theme-color-btn" data-theme="black-white" type="button" style="display:flex;align-items:center;gap:7px;justify-content:flex-start;padding:8px 7px;border:1px solid var(--border-color);border-radius:10px;background:var(--secondary-bg);color:var(--text-primary);font-size:11px;cursor:pointer;"><span style="width:16px;height:16px;border-radius:50%;background:#333941;flex-shrink:0;"></span>黑白</button>
+<button class="theme-color-btn" data-theme="pastel" type="button" style="display:flex;align-items:center;gap:7px;justify-content:flex-start;padding:8px 7px;border:1px solid var(--border-color);border-radius:10px;background:var(--secondary-bg);color:var(--text-primary);font-size:11px;cursor:pointer;"><span style="width:16px;height:16px;border-radius:50%;background:#4f9fbd;flex-shrink:0;"></span>马卡龙</button>
+<button class="theme-color-btn" data-theme="sunset" type="button" style="display:flex;align-items:center;gap:7px;justify-content:flex-start;padding:8px 7px;border:1px solid var(--border-color);border-radius:10px;background:var(--secondary-bg);color:var(--text-primary);font-size:11px;cursor:pointer;"><span style="width:16px;height:16px;border-radius:50%;background:#e7665e;flex-shrink:0;"></span>日落</button>
+<button class="theme-color-btn" data-theme="forest" type="button" style="display:flex;align-items:center;gap:7px;justify-content:flex-start;padding:8px 7px;border:1px solid var(--border-color);border-radius:10px;background:var(--secondary-bg);color:var(--text-primary);font-size:11px;cursor:pointer;"><span style="width:16px;height:16px;border-radius:50%;background:#639a57;flex-shrink:0;"></span>森林</button>
+<button class="theme-color-btn" data-theme="ocean" type="button" style="display:flex;align-items:center;gap:7px;justify-content:flex-start;padding:8px 7px;border:1px solid var(--border-color);border-radius:10px;background:var(--secondary-bg);color:var(--text-primary);font-size:11px;cursor:pointer;"><span style="width:16px;height:16px;border-radius:50%;background:#3d82d7;flex-shrink:0;"></span>海洋</button>
+</div>
+<div style="font-size:10px;color:var(--text-secondary);line-height:1.5;margin-top:8px;">这里控制应用界面的主题颜色，包括消息气泡、按钮、图标和页面配色；不改变锁屏壁纸或聊天背景图片。</div>
+</div>
 <div class="theme-editor-toolbar">
 <select id="theme-preset-selector" style="flex:1;"></select>
 <button class="modal-btn modal-btn-secondary" id="overwrite-theme-preset-btn" style="padding: 8px 10px; display:none;" title="覆盖保存当前方案"><i class="fas fa-check"></i></button>
@@ -2828,6 +2851,7 @@ let isBatchMode = false;
 let batchMessages = [];
 let currentReplyTo = null;
 let savedBackgrounds = [];
+let currentChatBackgroundValue = '';
 let saveTimeout;
 let displayedMessageCount = 20;
 const HISTORY_BATCH_SIZE = 20;
@@ -2991,6 +3015,7 @@ partnerName: "对方",
 myName: "我",
 isDarkMode: false,
 colorTheme: "blue",
+chatBackgroundFit: 'contain',
 soundEnabled: false,
 readReceiptsEnabled: true,
 replyEnabled: true,
@@ -3052,13 +3077,13 @@ addBtn.className = 'bg-item bg-add-btn';
 addBtn.innerHTML = '<i class="fas fa-plus"></i><span></span>';
 addBtn.onclick = () => document.getElementById('bg-gallery-input').click();
 list.appendChild(addBtn);
-const currentBg = safeGetItem(getStorageKey('chatBackground'));
+const currentBg = currentChatBackgroundValue || safeGetItem(getStorageKey('chatBackground'));
 savedBackgrounds.forEach((bg, index) => {
 const item = document.createElement('div');
 let isActive = false;
 if (currentBg && currentBg === bg.value) isActive = true;
 item.className = `bg-item ${isActive ? 'active': ''}`;
-if (bg.type === 'image') {
+if (bg.type === 'image' || bg.type === 'gif') {
 const safeBgUrl = xsSafeResourceUrl(bg.value, 'image');
 if (safeBgUrl) {
 const img = document.createElement('img');
@@ -3074,17 +3099,16 @@ const rawColor = String(bg.value || '').trim();
 colorBlock.style.background = /^(#[0-9a-f]{3,8}|rgba?\([^)]*\)|hsla?\([^)]*\)|[a-z]+)$/i.test(rawColor) ? rawColor : 'transparent';
 item.appendChild(colorBlock);
 }
-item.onclick = (e) => {
+item.onclick = async (e) => {
 if (e.target.closest('.bg-delete-btn')) return;
 try {
-applyBackground(bg.value);
-try { safeSetItem(getStorageKey('chatBackground'), bg.value); } catch(_) {}
-localforage.setItem(getStorageKey('chatBackground'), bg.value);
+await persistChatBackground(bg.value);
+if (!applyBackground(bg.value)) throw new Error('这张背景无法应用，请重新选择图片或颜色');
 renderBackgroundGallery();
 showNotification('背景已切换', 'success');
 } catch(err) {
 console.error('[renderBackgroundGallery] 点击背景出错:', err);
-showNotification && showNotification('背景切换失败', 'error');
+showNotification && showNotification(err && err.message ? err.message : '背景切换失败，原背景已保留', 'error');
 }
 };
 if (bg.id.startsWith('user-')) {
@@ -3095,14 +3119,21 @@ delBtn.title = "删除此背景";
 delBtn.onclick = (e) => {
 e.stopPropagation();
 if (confirm('确定删除这张背景图吗？')) {
+(async function(){
+const previous = savedBackgrounds.slice();
 savedBackgrounds.splice(index, 1);
-saveBackgroundGallery();
-if (isActive) {
-removeBackground();
+try {
+await saveBackgroundGallery();
+if (isActive) await persistChatBackground(null);
+if (isActive) removeBackground();
 renderBackgroundGallery();
-} else {
+} catch(saveError) {
+savedBackgrounds = previous;
+console.error('[背景图库] 删除保存失败:', saveError);
+showNotification('删除失败，原背景图库已保留', 'error');
 renderBackgroundGallery();
 }
+})();
 }
 };
 item.appendChild(delBtn);
@@ -3110,8 +3141,39 @@ item.appendChild(delBtn);
 list.appendChild(item);
 });
 }
-function saveBackgroundGallery() {
-localforage.setItem(getStorageKey('backgroundGallery'), savedBackgrounds);
+async function saveBackgroundGallery() {
+const key = getStorageKey('backgroundGallery');
+const expected = JSON.stringify(savedBackgrounds);
+await localforage.setItem(key, savedBackgrounds);
+const stored = await localforage.getItem(key);
+if (!Array.isArray(stored) || JSON.stringify(stored) !== expected) {
+throw new Error('背景图库保存后校验失败，请检查应用存储空间');
+}
+return true;
+}
+async function persistChatBackground(value) {
+const key = getStorageKey('chatBackground');
+if (value == null || value === '') {
+await localforage.removeItem(key);
+const removed = await localforage.getItem(key);
+if (removed != null) throw new Error('旧背景清理校验失败');
+safeRemoveItem(key);
+return true;
+}
+await localforage.setItem(key, value);
+const stored = await localforage.getItem(key);
+if (stored !== value) throw new Error('背景图片保存后与原文件不一致，请重试');
+// IndexedDB is the canonical store. Do not mirror large image data URLs into localStorage.
+safeRemoveItem(key);
+return true;
+}
+function updateChatBackgroundFitUI() {
+const fit = settings && settings.chatBackgroundFit === 'cover' ? 'cover' : 'contain';
+document.documentElement.style.setProperty('--chat-background-fit', fit);
+const contain = document.getElementById('chat-bg-fit-contain');
+const cover = document.getElementById('chat-bg-fit-cover');
+if (contain) { contain.classList.toggle('modal-btn-primary', fit === 'contain'); contain.classList.toggle('modal-btn-secondary', fit !== 'contain'); }
+if (cover) { cover.classList.toggle('modal-btn-primary', fit === 'cover'); cover.classList.toggle('modal-btn-secondary', fit !== 'cover'); }
 }
 const applyBackground = (value) => {
 if (!value || typeof value !== 'string') return false;
@@ -3128,6 +3190,11 @@ else cssValue = xsCssUrl(raw, 'image');
 }
 if (!cssValue) return false;
 document.documentElement.style.setProperty('--chat-bg-image', cssValue);
+const isImageBackground = /^(data:image\/|https?:\/\/|blob:|file:|content:)/i.test(raw);
+document.body.classList.toggle('with-background-image', isImageBackground);
+if (isImageBackground) updateChatBackgroundFitUI();
+else document.documentElement.style.removeProperty('--chat-background-fit');
+currentChatBackgroundValue = value;
 document.body.classList.add('with-background');
 const chatContainer = document.getElementById('chat-container');
 if (chatContainer) chatContainer.style.removeProperty('background');
@@ -3138,6 +3205,7 @@ return false;
 }
 };
 window.applyBackground = applyBackground;
+window.updateChatBackgroundFitUI = updateChatBackgroundFitUI;
 const loadData = async () => {
 try {
 settings = getDefaultSettings();
@@ -3320,12 +3388,17 @@ updateAvatar(DOMElements.partner.avatar, partnerAvatarSrc);
 updateAvatar(DOMElements.me.avatar, myAvatarSrc);
 }
 if (savedChatBg) {
-applyBackground(savedChatBg);
+if (applyBackground(savedChatBg)) {
+try { await persistChatBackground(savedChatBg); }
+catch(migrateError) { console.warn('[聊天背景] 清理旧 localStorage 副本失败，已保留可用的 IndexedDB 原图:', migrateError); }
+} else {
+console.warn('[聊天背景] IndexedDB 中的背景数据无法应用');
+}
 } else {
 const lsBg = safeGetItem(getStorageKey('chatBackground'));
-if (lsBg) {
-applyBackground(lsBg);
-localforage.setItem(getStorageKey('chatBackground'), lsBg);
+if (lsBg && applyBackground(lsBg)) {
+try { await persistChatBackground(lsBg); }
+catch(migrateError) { console.warn('[聊天背景] 旧背景迁移到 IndexedDB 失败，保留原 localStorage 数据:', migrateError); }
 }
 }
 displayedMessageCount = HISTORY_BATCH_SIZE;
@@ -4020,12 +4093,6 @@ reschedule: manageAutoStickerTimer
 })();
 const updateUI = () => {
 if (!settings.colorTheme || settings.colorTheme === 'gold') settings.colorTheme = 'blue';
-try {
-if (settings.colorTheme === 'black-white' && !localStorage.getItem('xiaoshu_v80_color_migrated')) {
-settings.colorTheme = 'blue';
-localStorage.setItem('xiaoshu_v80_color_migrated', '1');
-}
-} catch (e) {}
 const isCustomTheme = settings.colorTheme.startsWith('custom-');
 if (isCustomTheme) {
 const themeId = settings.colorTheme;
@@ -4107,13 +4174,15 @@ element.appendChild(icon);
 };
 const removeBackground = () => {
 document.documentElement.style.removeProperty('--chat-bg-image');
-document.body.classList.remove('with-background');
+document.documentElement.style.removeProperty('--chat-background-fit');
+document.body.classList.remove('with-background', 'with-background-image');
+currentChatBackgroundValue = '';
 // 清除 chatContainer 上可能残留的内联背景
 const chatContainer = document.getElementById('chat-container');
 if (chatContainer) {
 chatContainer.style.removeProperty('background');
 }
-localforage.removeItem(getStorageKey('chatBackground'));
+localforage.removeItem(getStorageKey('chatBackground')).catch(function(removeError){ console.warn('[聊天背景] 清理 IndexedDB 失败:', removeError); });
 safeRemoveItem(getStorageKey('chatBackground'));
 showNotification('背景图片已移除', 'success');
 };
@@ -11281,12 +11350,17 @@ if (typeof window.xiaoshuEnsureDataManagementModule === 'function') window.xiaos
 else openDataModal();
 });
 document.querySelectorAll('.theme-color-btn').forEach(btn => {
-btn.addEventListener('click',
-() => {
-settings.colorTheme = btn.dataset.theme;
-throttledSaveData();
+btn.addEventListener('click', () => {
+const nextTheme = String(btn.dataset.theme || 'blue');
+if (!['blue','purple','green','pink','black-white','pastel','sunset','forest','ocean'].includes(nextTheme)) return;
+settings.colorTheme = nextTheme;
+// Selecting a built-in preset must visibly replace any prior custom overrides.
+settings.customThemeColors = {};
+throttledSaveData({ onlyKeys: ['chatSettings'] });
 updateUI();
-showNotification(`主题颜色已切换`, 'success');
+populateThemeSelector();
+populateThemeEditor();
+showNotification('应用主题颜色已切换', 'success');
 });
 });
 document.querySelectorAll('[data-bubble-style]').forEach(item => {
@@ -11389,7 +11463,7 @@ const _appearanceEl = document.getElementById('appearance-settings');
 if (_appearanceEl) _appearanceEl.addEventListener('click', () => {
 hideModal(DOMElements.settingsModal.modal);
 window.hideAppearancePanel && window.hideAppearancePanel();
-try { renderBackgroundGallery(); } catch(e) { console.error('[appearance] renderBackgroundGallery出错:', e); }
+try { renderBackgroundGallery(); updateChatBackgroundFitUI(); } catch(e) { console.error('[appearance] renderBackgroundGallery出错:', e); }
 document.querySelectorAll('[data-bubble-style]').forEach(item => {
 item.classList.toggle('active', item.dataset.bubbleStyle === settings.bubbleStyle);
 });
@@ -11409,52 +11483,83 @@ hideModal(DOMElements.appearanceModal.modal);
 const bgInput = document.getElementById('bg-gallery-input');
 if (bgInput) {
 bgInput.addEventListener('change', async (e) => {
-const file = e.target.files[0];
+const file = e.target.files && e.target.files[0];
 if (!file) return;
 if (file.size > 10 * 1024 * 1024) {
-showNotification('背景图片不能超过10MB', 'error');
+showNotification('背景原图不能超过10MB；为避免画质损失，应用不会自动压缩它', 'error');
 e.target.value = '';
 return;
 }
 if (file.size > 5 * 1024 * 1024) {
-showNotification('文件较大，正在读取原始图片...', 'info', 2000);
+showNotification('正在读取原始图片，不会压缩或重新编码...', 'info', 2200);
 }
 try {
 const formatCore = window.XiaoshuImageFormat;
 const info = formatCore && formatCore.inspectFile ? await formatCore.inspectFile(file) : null;
 if (!info || !/^image\//i.test(info.mime || '')) throw new Error('背景图片格式无法识别');
+const originalDataUrl = await new Promise((resolve, reject) => {
 const reader = new FileReader();
-reader.onload = async (event) => {
+reader.onload = () => resolve(String(reader.result || ''));
+reader.onerror = () => reject(reader.error || new Error('背景图片读取失败'));
+reader.onabort = () => reject(new Error('背景图片读取已取消'));
+try { reader.readAsDataURL(file); } catch (readError) { reject(readError); }
+});
+if (!/^data:image\//i.test(originalDataUrl)) throw new Error('背景图片读取结果无效');
 const base64 = formatCore && formatCore.normalizeDataUrl
-  ? formatCore.normalizeDataUrl(event.target.result, info, file)
-  : String(event.target.result || '');
-if (!/^data:image\//i.test(base64)) {
-showNotification('背景图片读取结果无效', 'error');
-e.target.value = '';
-return;
-}
-savedBackgrounds.push({
-id: `user-${Date.now()}`,
-type: info.mime === 'image/gif' ? 'gif' : 'image',
-value: base64
+  ? formatCore.normalizeDataUrl(originalDataUrl, info, file)
+  : originalDataUrl;
+if (!/^data:image\//i.test(base64)) throw new Error('背景图片格式标识无效');
+const originalPayload = originalDataUrl.slice(originalDataUrl.indexOf(',') + 1);
+const storedPayload = base64.slice(base64.indexOf(',') + 1);
+if (!originalPayload || originalPayload !== storedPayload) throw new Error('原图数据在读取过程中发生变化，已取消保存');
+const sourceByteLength = formatCore && formatCore.byteLength ? formatCore.byteLength(base64) : Math.floor(originalPayload.replace(/\s/g, '').length * 3 / 4);
+if (sourceByteLength !== Number(file.size)) throw new Error('原图字节数校验不一致，已取消保存');
+await new Promise((resolve, reject) => {
+const image = new Image();
+image.onload = () => (image.naturalWidth > 0 && image.naturalHeight > 0) ? resolve() : reject(new Error('图片尺寸无法识别'));
+image.onerror = () => reject(new Error('图片无法解码，可能已损坏或格式不受支持'));
+image.src = base64;
 });
-saveBackgroundGallery();
+const previousGallery = savedBackgrounds.slice();
+const previousActive = currentChatBackgroundValue;
+const newBackground = { id: `user-${Date.now()}`, type: info.mime === 'image/gif' || info.animated ? 'gif' : 'image', value: base64 };
+savedBackgrounds.push(newBackground);
+try {
+await saveBackgroundGallery();
+await persistChatBackground(base64);
+if (!applyBackground(base64)) throw new Error('原图已读取，但无法应用为聊天背景');
+} catch (saveError) {
+savedBackgrounds = previousGallery;
+try { await saveBackgroundGallery(); } catch (rollbackGalleryError) { console.warn('[背景图片] 图库回滚失败:', rollbackGalleryError); }
+try { if (previousActive) await persistChatBackground(previousActive); else await persistChatBackground(null); } catch (rollbackActiveError) { console.warn('[背景图片] 当前背景回滚失败:', rollbackActiveError); }
+if (previousActive) applyBackground(previousActive); else removeBackground();
+throw saveError;
+}
 renderBackgroundGallery();
-window.applyBackground && window.applyBackground(base64);
-try { await localforage.setItem(getStorageKey('chatBackground'), base64); }
-catch (storageError) { console.warn('[背景图片] 保存失败', storageError); showNotification('背景已应用，但本地保存失败', 'warning'); e.target.value = ''; return; }
-showNotification('新背景已添加并应用', 'success');
-e.target.value = '';
-};
-reader.onerror = reader.onabort = () => { showNotification('背景图片读取失败', 'error'); e.target.value = ''; };
-reader.readAsDataURL(file);
+showNotification('原图已保存并应用（未压缩、未裁切文件、未重新编码）', 'success');
 } catch (error) {
-console.warn('[背景图片] 格式识别失败', error);
+console.warn('[聊天背景原图] 上传失败:', error);
 showNotification(error && error.message ? error.message : '背景图片处理失败', 'error');
+} finally {
 e.target.value = '';
 }
 });
 }
+const chatBgFitContain = document.getElementById('chat-bg-fit-contain');
+const chatBgFitCover = document.getElementById('chat-bg-fit-cover');
+if (chatBgFitContain) chatBgFitContain.addEventListener('click', () => {
+settings.chatBackgroundFit = 'contain';
+updateChatBackgroundFitUI();
+throttledSaveData({ onlyKeys: ['chatSettings'] });
+showNotification('聊天背景将完整显示，不裁切图片', 'success');
+});
+if (chatBgFitCover) chatBgFitCover.addEventListener('click', () => {
+settings.chatBackgroundFit = 'cover';
+updateChatBackgroundFitUI();
+throttledSaveData({ onlyKeys: ['chatSettings'] });
+showNotification('聊天背景将铺满屏幕，边缘可能被裁切', 'info');
+});
+updateChatBackgroundFitUI();
 const autoSendToggle = document.getElementById('auto-send-toggle');
 const autoSendControl = document.getElementById('auto-send-control');
 const autoSendSlider = document.getElementById('auto-send-slider');
@@ -18671,6 +18776,10 @@ host.innerHTML='<div class="xs-settings-page">'
 +'<section class="xs-settings-section"><div class="xs-settings-section-title">聊天</div><div class="xs-settings-list">'
 +row('chat','fas fa-sliders-h','聊天设置','消息功能、回复节奏、时间与昵称')
 +'</div></section>'
++'<section class="xs-settings-section"><div class="xs-settings-section-title">显示与外观</div><div class="xs-settings-list">'
++row('appearance','fas fa-images','头像与背景','设置聊天背景图片和双方聊天头像')
++row('theme','fas fa-palette','应用主题颜色','更改页面、消息气泡、按钮和图标颜色')
++'</div></section>'
 +'<section class="xs-settings-section"><div class="xs-settings-section-title">数据与通知</div><div class="xs-settings-list">'
 +row('data','fas fa-database','数据管理','备份恢复、通知、存储与清理')
 +'</div></section>'
@@ -18720,6 +18829,20 @@ return false;
 if(action==='chat'){
 if(clickLegacy('chat-settings'))return false;
 return compatShowModal(document.getElementById('chat-modal'));
+}
+if(action==='appearance'){
+try { if (typeof window.hideAppearancePanel === 'function') window.hideAppearancePanel(); } catch(_e) {}
+try { if (typeof window.renderBackgroundGallery === 'function') window.renderBackgroundGallery(); } catch(_e) {}
+var appearanceModal=document.getElementById('appearance-modal');
+var appearanceResult=compatShowModal(appearanceModal);
+setTimeout(function(){try{if(typeof window.updateAvatarSettingsUI==='function')window.updateAvatarSettingsUI();if(typeof window.updateChatBackgroundFitUI==='function')window.updateChatBackgroundFitUI();}catch(_e){}},80);
+return appearanceResult;
+}
+if(action==='theme'){
+var themeModal=document.getElementById('theme-editor-modal');
+try { if (typeof populateThemeSelector === 'function') populateThemeSelector(); if (typeof populateThemeEditor === 'function') populateThemeEditor(); }
+catch(themeError) { try { if(typeof showNotification==='function')showNotification('主题编辑器初始化失败：'+(themeError.message||themeError),'error'); } catch(_e) {} return false; }
+return compatShowModal(themeModal);
 }
 if(action==='data'){
 if(typeof window.xiaoshuEnsureDataManagementModule==='function')return window.xiaoshuEnsureDataManagementModule().then(function(){return compatShowModal(document.getElementById('data-modal'));});
@@ -21979,6 +22102,11 @@ else if(mq.addListener) mq.addListener(onSystemTheme);
 __KKK35G_INTERACTION_SCRIPT_CLOSE__
 <style>:root{--bg:#fff;--ink:#202020;--muted:#777;--line:#ececec;--soft:#f4f4f4;--soft2:#fafafa;--danger:#b00020;--safe-top:env(safe-area-inset-top,0px);--safe-bottom:env(safe-area-inset-bottom,0px);--font-scale:1;--font-unit:calc(1rem * var(--font-scale));}*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}html,body{margin:0;width:100%;height:100%;background:var(--bg);color:var(--ink);font-family:sans-serif;-webkit-text-size-adjust:100%;text-size-adjust:100%}body{overflow:hidden}button,input,textarea,select{font:inherit;color:inherit}button{border:0;background:none;cursor:pointer}#app{height:100dvh;overflow:hidden;background:#fff}.screen{display:none;height:100%;overflow:auto;overscroll-behavior:contain;padding:calc(24px + var(--safe-top)) 20px calc(72px + var(--safe-bottom));scrollbar-width:none}.screen::-webkit-scrollbar{display:none}.screen.active{display:block}#homeScreen{padding:calc(24px + var(--safe-top)) 18px calc(60px + var(--safe-bottom))}.page{max-width:760px;margin:0 auto;display:flex;flex-direction:column;gap:24px}.home{min-height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:38px;padding-bottom:8vh}.clock{font-size:calc(var(--font-unit) * 4);line-height:1;font-weight:300;letter-spacing:1px;text-align:center}.date{font-size:calc(var(--font-unit) * 1.3);margin-top:12px;text-align:center;color:#333}.home-grid{display:grid;grid-template-columns:repeat(2,minmax(104px,112px));gap:42px 48px;justify-content:center}.home-grid.one{grid-template-columns:minmax(104px,112px)}.home-tile{display:flex;flex-direction:column;align-items:center;gap:12px;color:#222}.home-icon{width:82px;height:82px;border-radius:23px;background:#f1f1f1;display:flex;align-items:center;justify-content:center;font-size:calc(var(--font-unit) * 2.05);box-shadow:0 8px 18px rgba(0,0,0,.055)}.home-title{font-size:calc(var(--font-unit) * 1.18);white-space:nowrap}.home-empty{text-align:center;color:#888;line-height:1.8;font-size:calc(var(--font-unit) * 1)}.home-menu{position:fixed;right:16px;top:50%;transform:translateY(-50%);width:50px;height:50px;border-radius:50%;background:rgba(0,0,0,.35);color:transparent;font-size:0;letter-spacing:0;display:flex;align-items:center;justify-content:center;z-index:20}.home-menu::before{content:"";position:absolute;left:50%;top:50%;width:4px;height:4px;border-radius:50%;background:#fff;box-shadow:-7px 0 #fff,7px 0 #fff;transform:translate(-50%,-50%);pointer-events:none}.top{min-height:62px;display:flex;align-items:center;gap:12px;margin-bottom:0}.back{width:50px;height:50px;border-radius:999px;background:#f4f4f4;display:flex;align-items:center;justify-content:center;flex:0 0 auto;padding:0;line-height:1;font-size:0;position:relative}.back::before{content:"";width:11px;height:11px;border-left:2.2px solid #15314d;border-bottom:2.2px solid #15314d;transform:translateX(2px) rotate(45deg);transform-origin:center}.top-title{font-size:calc(var(--font-unit) * 1.26);font-weight:500}.top-copy{flex:1;min-width:0}.top-action{margin-left:auto;flex:0 0 auto;min-height:42px;padding:8px 14px;border-radius:14px;background:#f4f4f4;font-size:calc(var(--font-unit) * .92);font-weight:600}.top-sub{font-size:calc(var(--font-unit) * .84);color:var(--muted);line-height:1.45;margin-top:4px}.big{font-size:calc(var(--font-unit) * 1.48);line-height:1.55;white-space:pre-wrap;word-break:break-word}.text{font-size:calc(var(--font-unit) * 1);line-height:1.75;color:#333;white-space:pre-wrap;word-break:break-word}.muted{font-size:calc(var(--font-unit) * .88);line-height:1.7;color:var(--muted)}.row{display:flex;gap:12px;flex-wrap:wrap}.grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}.btn{background:#f1f1f1;border-radius:18px;padding:13px 18px;min-height:50px;display:inline-flex;align-items:center;justify-content:center;font-size:calc(var(--font-unit) * 1)}.btn.primary{background:#222;color:#fff}.btn.ghost{background:#f5f5f5}.btn.danger{background:#fff0f0;color:var(--danger)}.btn.block{width:100%}.btn.small{min-height:40px;border-radius:14px;padding:8px 14px;font-size:calc(var(--font-unit) * .9)}.choice{min-height:104px;border-radius:23px;background:#f5f5f5;padding:17px;display:flex;align-items:center;justify-content:center;text-align:center;font-size:calc(var(--font-unit) * 1.12);line-height:1.55}.answer{display:grid;grid-template-columns:1fr 1fr;gap:12px}.answer button{min-height:64px;border-radius:22px;font-size:calc(var(--font-unit) * 1.26);background:#222;color:#fff}.answer button.no{background:#eee;color:#222}.section-label{font-size:calc(var(--font-unit) * .9);color:#777;margin-top:6px}.empty{color:#999;text-align:center;padding:28px 8px;font-size:calc(var(--font-unit) * .96);line-height:1.75}.option-list{display:flex;flex-direction:column;gap:22px;margin:10px 0 28px}.option-line{font-size:calc(var(--font-unit) * 1.22);line-height:1.55;white-space:pre-wrap;word-break:break-word}.chosen-wrap{margin:28px 0;display:flex;flex-direction:column;gap:12px}.chosen-label{font-size:calc(var(--font-unit) * .94);color:#666}.chosen-text{font-size:calc(var(--font-unit) * 1.42);line-height:1.55;white-space:pre-wrap;word-break:break-word}.record-list{display:flex;flex-direction:column;gap:0}.record{padding:22px 0;border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:12px}.record:last-child{border-bottom:0}.record-head{display:flex;justify-content:space-between;gap:12px;font-size:calc(var(--font-unit) * .82);color:#999}.rmain{font-size:calc(var(--font-unit) * 1.06);line-height:1.68;white-space:pre-wrap;word-break:break-word}.answer-pill,.status{background:#f6f6f6;border-radius:14px;padding:9px 11px;font-size:calc(var(--font-unit) * .91);line-height:1.55;white-space:pre-wrap;word-break:break-word}.status{color:#777}textarea,input,select{width:100%;border:1px solid #e7e7e7;background:#fff;border-radius:18px;outline:none;padding:13px 14px;line-height:1.6;font-size:calc(var(--font-unit) * 1)}textarea{min-height:112px;resize:vertical}.field{display:flex;flex-direction:column;gap:9px}.field label{font-size:calc(var(--font-unit) * .92);color:#555}.settings-tabs{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;padding-bottom:12px;border-bottom:1px solid #f0f0f0}.settings-tab{background:#f3f3f3;border-radius:14px;min-height:42px;display:flex;align-items:center;justify-content:center;font-size:calc(var(--font-unit) * .88)}.settings-tab.active{background:#222;color:#fff}.settings-pane{display:none;flex-direction:column;gap:28px}.settings-pane.active{display:flex}.setting-block{display:flex;flex-direction:column;gap:16px}.setting-title{font-size:calc(var(--font-unit) * 1.08);font-weight:500}.font-row{display:grid;grid-template-columns:1fr auto;gap:12px;align-items:center}.font-value{color:#777;font-size:calc(var(--font-unit) * .88);white-space:nowrap}input[type="range"]{padding:0;border:0;background:transparent;accent-color:#222;height:36px}.module-list{display:flex;flex-direction:column;gap:0}.module-row{display:grid;grid-template-columns:1fr auto;gap:14px;align-items:center;padding:18px 0;border-bottom:1px solid var(--line)}.module-row:last-child{border-bottom:0}.module-name{font-size:calc(var(--font-unit) * 1.05)}.module-desc{font-size:calc(var(--font-unit) * .84);color:#888;line-height:1.55;margin-top:5px}.switch{position:relative;width:48px;height:28px;flex:0 0 auto}.switch input{position:absolute;opacity:0;width:1px;height:1px}.switch-track{position:absolute;inset:0;border-radius:999px;background:#ddd;transition:.2s}.switch-thumb{position:absolute;width:22px;height:22px;left:3px;top:3px;border-radius:50%;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.25);transition:.2s}.switch input:checked+.switch-track{background:#222}.switch input:checked+.switch-track .switch-thumb{transform:translateX(20px)}.pool-tabs{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}.pool-tab{background:#f3f3f3;border-radius:16px;min-height:46px;padding:8px 10px;display:flex;align-items:center;justify-content:center;font-size:calc(var(--font-unit) * .93)}.pool-tab.active{background:#222;color:#fff}.pool-pane{display:none;flex-direction:column;gap:22px}.pool-pane.active{display:flex}.pool-list{display:flex;flex-direction:column;gap:0}.pool-item{padding:18px 0;border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:12px}.pool-item:last-child{border-bottom:0}.pool-item-text{font-size:calc(var(--font-unit) * .98);line-height:1.6;white-space:pre-wrap;word-break:break-word}.pool-item-sub{font-size:calc(var(--font-unit) * .88);color:#777;line-height:1.65;white-space:pre-wrap;word-break:break-word}.pool-subtabs{display:grid;grid-template-columns:1fr 1fr;gap:10px}.pool-subtab{background:#f4f4f4;border-radius:14px;min-height:42px}.pool-subtab.active{background:#222;color:#fff}.divider{height:1px;background:var(--line);margin:2px 0}.pill{display:inline-flex;width:max-content;border-radius:999px;background:#f2f2f2;color:#666;font-size:calc(var(--font-unit) * .78);padding:5px 9px}.toast{position:fixed;left:50%;bottom:calc(24px + var(--safe-bottom));transform:translateX(-50%);background:rgba(0,0,0,.84);color:#fff;border-radius:999px;padding:10px 15px;font-size:calc(var(--font-unit) * .84);opacity:0;transition:opacity .18s;z-index:99;pointer-events:none;max-width:calc(100vw - 32px);text-align:center}.toast.show{opacity:1}.hidden{display:none!important}@media(max-width:420px){.home-grid{grid-template-columns:repeat(2,104px);gap:38px 42px}.home-grid.one{grid-template-columns:104px}.home-icon{width:78px;height:78px}.screen{padding-left:20px;padding-right:20px}.settings-tabs{gap:6px}.settings-tab{font-size:calc(var(--font-unit) * .8)}}#embeddedCloseBtn{display:none;position:fixed;left:16px;top:calc(16px + var(--safe-top));z-index:30}html.kkk35g-embedded #embeddedCloseBtn{display:flex}.leaf-image-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:16px 0 24px}.leaf-image-grid.single{grid-template-columns:1fr}.leaf-image-item{position:relative;overflow:hidden;border-radius:16px;background:var(--soft);border:1px solid var(--line);aspect-ratio:1/1;min-width:0}.leaf-image-item img{display:block;width:100%;height:100%;object-fit:contain;background:var(--soft2)}.leaf-image-missing{display:flex;align-items:center;justify-content:center;text-align:center;font-size:12px;color:var(--muted);background:var(--soft);border:1px dashed var(--line);min-height:86px}.leaf-image-grid.single .leaf-image-item{aspect-ratio:auto;max-height:430px}.leaf-image-grid.single .leaf-image-item img{width:100%;height:auto;max-height:430px;object-fit:contain}.leaf-image-index{position:absolute;left:8px;top:8px;min-width:25px;height:25px;padding:0 7px;border-radius:999px;background:rgba(0,0,0,.62);color:#fff;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;line-height:1}.leaf-image-grid.compact{grid-template-columns:repeat(4,minmax(0,72px));gap:8px;margin:8px 0 4px}.leaf-image-grid.compact .leaf-image-item{border-radius:12px}.leaf-image-grid.compact .leaf-image-index{left:5px;top:5px;min-width:20px;height:20px;padding:0 5px;font-size:10px}.leaf-image-grid.record-media{grid-template-columns:repeat(2,minmax(0,150px));gap:8px;margin:8px 0 2px}.leaf-image-editor{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:10px}.leaf-image-editor .leaf-image-item{border-radius:13px}.leaf-image-remove{position:absolute;right:5px;top:5px;width:25px;height:25px;border-radius:50%;background:rgba(0,0,0,.68);color:#fff;display:flex;align-items:center;justify-content:center;font-size:16px;line-height:1;z-index:2}.leaf-image-upload-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.leaf-image-help{font-size:calc(var(--font-unit) * .82);color:var(--muted);line-height:1.5}.leaf-mistap-note{margin:-2px 0 14px;text-align:center;color:var(--muted);font-size:calc(var(--font-unit) * .9)}.leaf-retry-btn{margin-top:2px}.leaf-choice-actions{display:flex;flex-direction:column;gap:10px;margin-top:10px}.leaf-check-btn{min-height:50px;background:#eceff2;color:#24313d;font-size:calc(var(--font-unit) * .96);font-weight:650;border:1px solid #dde2e7}.leaf-check-result{text-align:center;color:var(--muted);font-size:calc(var(--font-unit) * .9);line-height:1.55;padding:10px 8px;background:var(--soft2);border-radius:14px}.leaf-correction-note{font-size:calc(var(--font-unit) * .84);color:var(--muted);line-height:1.55;margin-top:-3px;word-break:break-word}@media(max-width:420px){.leaf-image-editor{grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}.leaf-image-grid.record-media{grid-template-columns:repeat(2,minmax(0,1fr))}}</style>
 <style id="kkk35g-interaction-parent-theme-v1-css">html[data-xiaoshu-theme="dark"],html[data-theme="dark"]{color-scheme:dark!important;--bg:#0d0d0d!important;--ink:#f3f3f3!important;--muted:#a8a8a8!important;--line:#2d2d2d!important;--soft:#1d1d1d!important;--soft2:#151515!important;--danger:#ff8d9c!important;}html[data-xiaoshu-theme="dark"],html[data-xiaoshu-theme="dark"] body,html[data-xiaoshu-theme="dark"] #app,html[data-theme="dark"],html[data-theme="dark"] body,html[data-theme="dark"] #app{background:#0d0d0d!important;color:#f3f3f3!important;}html[data-xiaoshu-theme="dark"] .date,html[data-xiaoshu-theme="dark"] .home-tile,html[data-xiaoshu-theme="dark"] .text,html[data-xiaoshu-theme="dark"] .field label,html[data-xiaoshu-theme="dark"] .module-name,html[data-xiaoshu-theme="dark"] .pool-item-text,html[data-theme="dark"] .date,html[data-theme="dark"] .home-tile,html[data-theme="dark"] .text,html[data-theme="dark"] .field label,html[data-theme="dark"] .module-name,html[data-theme="dark"] .pool-item-text{color:#ededed!important;}html[data-xiaoshu-theme="dark"] .home-empty,html[data-xiaoshu-theme="dark"] .top-sub,html[data-xiaoshu-theme="dark"] .muted,html[data-xiaoshu-theme="dark"] .section-label,html[data-xiaoshu-theme="dark"] .empty,html[data-xiaoshu-theme="dark"] .chosen-label,html[data-xiaoshu-theme="dark"] .record-head,html[data-xiaoshu-theme="dark"] .status,html[data-xiaoshu-theme="dark"] .module-desc,html[data-xiaoshu-theme="dark"] .pool-item-sub,html[data-xiaoshu-theme="dark"] .font-value,html[data-theme="dark"] .home-empty,html[data-theme="dark"] .top-sub,html[data-theme="dark"] .muted,html[data-theme="dark"] .section-label,html[data-theme="dark"] .empty,html[data-theme="dark"] .chosen-label,html[data-theme="dark"] .record-head,html[data-theme="dark"] .status,html[data-theme="dark"] .module-desc,html[data-theme="dark"] .pool-item-sub,html[data-theme="dark"] .font-value{color:#a8a8a8!important;}html[data-xiaoshu-theme="dark"] .home-icon,html[data-xiaoshu-theme="dark"] .back,html[data-xiaoshu-theme="dark"] .btn,html[data-xiaoshu-theme="dark"] .btn.ghost,html[data-xiaoshu-theme="dark"] .choice,html[data-xiaoshu-theme="dark"] .answer button.no,html[data-xiaoshu-theme="dark"] .answer-pill,html[data-xiaoshu-theme="dark"] .status,html[data-xiaoshu-theme="dark"] .settings-tab,html[data-xiaoshu-theme="dark"] .pool-tab,html[data-xiaoshu-theme="dark"] .pool-subtab,html[data-xiaoshu-theme="dark"] .pill,html[data-theme="dark"] .home-icon,html[data-theme="dark"] .back,html[data-theme="dark"] .btn,html[data-theme="dark"] .btn.ghost,html[data-theme="dark"] .choice,html[data-theme="dark"] .answer button.no,html[data-theme="dark"] .answer-pill,html[data-theme="dark"] .status,html[data-theme="dark"] .settings-tab,html[data-theme="dark"] .pool-tab,html[data-theme="dark"] .pool-subtab,html[data-theme="dark"] .pill{background:#1c1c1c!important;color:#ededed!important;border-color:#303030!important;box-shadow:none!important;}html[data-xiaoshu-theme="dark"] .btn.primary,html[data-xiaoshu-theme="dark"] .answer button:not(.no),html[data-xiaoshu-theme="dark"] .settings-tab.active,html[data-xiaoshu-theme="dark"] .pool-tab.active,html[data-xiaoshu-theme="dark"] .pool-subtab.active,html[data-theme="dark"] .btn.primary,html[data-theme="dark"] .answer button:not(.no),html[data-theme="dark"] .settings-tab.active,html[data-theme="dark"] .pool-tab.active,html[data-theme="dark"] .pool-subtab.active{background:#eeeeee!important;color:#111111!important;}html[data-xiaoshu-theme="dark"] .btn.danger,html[data-theme="dark"] .btn.danger{background:rgba(255,92,115,.13)!important;color:#ff9dad!important;}html[data-xiaoshu-theme="dark"] textarea,html[data-xiaoshu-theme="dark"] input,html[data-xiaoshu-theme="dark"] select,html[data-theme="dark"] textarea,html[data-theme="dark"] input,html[data-theme="dark"] select{background:#171717!important;color:#f3f3f3!important;border-color:#343434!important;}html[data-xiaoshu-theme="dark"] textarea::placeholder,html[data-xiaoshu-theme="dark"] input::placeholder,html[data-theme="dark"] textarea::placeholder,html[data-theme="dark"] input::placeholder{color:#777!important;}html[data-xiaoshu-theme="dark"] input[type="range"],html[data-theme="dark"] input[type="range"]{background:transparent!important;accent-color:#eeeeee!important;}html[data-xiaoshu-theme="dark"] .settings-tabs,html[data-theme="dark"] .settings-tabs{border-bottom-color:#2d2d2d!important;}html[data-xiaoshu-theme="dark"] .switch-track,html[data-theme="dark"] .switch-track{background:#3b3b3b!important;}html[data-xiaoshu-theme="dark"] .switch-thumb,html[data-theme="dark"] .switch-thumb{background:#e8e8e8!important;}html[data-xiaoshu-theme="dark"] .switch input:checked + .switch-track,html[data-theme="dark"] .switch input:checked + .switch-track{background:#eeeeee!important;}html[data-xiaoshu-theme="dark"] .switch input:checked + .switch-track .switch-thumb,html[data-theme="dark"] .switch input:checked + .switch-track .switch-thumb{background:#111!important;}html[data-xiaoshu-theme="dark"] .record,html[data-xiaoshu-theme="dark"] .module-row,html[data-xiaoshu-theme="dark"] .pool-item,html[data-xiaoshu-theme="dark"] .divider,html[data-theme="dark"] .record,html[data-theme="dark"] .module-row,html[data-theme="dark"] .pool-item,html[data-theme="dark"] .divider{border-color:#2d2d2d!important;}html[data-xiaoshu-theme="dark"] .divider,html[data-theme="dark"] .divider{background:#2d2d2d!important;}html[data-xiaoshu-theme="dark"] .back::before,html[data-theme="dark"] .back::before{border-color:#d8e0e8!important;}html[data-xiaoshu-theme="dark"] .home-menu,html[data-theme="dark"] .home-menu{background:rgba(255,255,255,.22)!important;}html[data-xiaoshu-theme="dark"] .toast,html[data-theme="dark"] .toast{background:rgba(245,245,245,.92)!important;color:#111!important;}</style>
+<style id="xiaoshu-chat-background-original-display-v1">
+body.with-background-image::before{background-size:var(--chat-background-fit,contain)!important;background-position:center center!important;background-repeat:no-repeat!important;}
+body.with-background-image::after{background-image:none!important;}
+.theme-color-btn.active{border-color:var(--accent-color)!important;box-shadow:0 0 0 1px var(--accent-color),0 2px 8px rgba(var(--accent-color-rgb,95,143,247),.12)!important;}
+</style>
 </head>
 <body>
 <div id="app">

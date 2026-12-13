@@ -8,7 +8,7 @@ const vm = require('node:vm');
 const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 const match = html.match(/<script id="xiaoshu-image-format-core-v1">([\s\S]*?)<\/script>/);
 assert.ok(match, 'shared image format core must be embedded before image upload modules');
-const context = { window: {}, Uint8Array, ArrayBuffer, Promise, String, Math, TextEncoder, decodeURIComponent, unescape };
+const context = { window: { atob }, Uint8Array, ArrayBuffer, Promise, String, Math, TextEncoder, decodeURIComponent, unescape, atob };
 vm.createContext(context);
 vm.runInContext(match[1], context, { filename: 'xiaoshu-image-format-core-v1.js' });
 const core = context.window.XiaoshuImageFormat;
@@ -72,7 +72,7 @@ test('falls back to FileReader when Blob.arrayBuffer rejects', async () => {
       queueMicrotask(() => this.onload && this.onload());
     }
   }
-  const fallbackContext = { window: { FileReader: FallbackReader }, Uint8Array, ArrayBuffer, Promise, String, Math, TextEncoder, decodeURIComponent, unescape };
+  const fallbackContext = { window: { FileReader: FallbackReader }, Uint8Array, ArrayBuffer, Promise, String, Math, TextEncoder, decodeURIComponent, unescape, atob };
   vm.createContext(fallbackContext);
   vm.runInContext(match[1], fallbackContext, { filename: 'xiaoshu-image-format-core-fallback.js' });
   const file = {
@@ -84,6 +84,37 @@ test('falls back to FileReader when Blob.arrayBuffer rejects', async () => {
   assert.equal(info.mime, 'image/jpeg');
   assert.equal(info.detected, true);
   assert.equal(info.isJpeg, true);
+});
+
+
+test('falls back to FileReader when Blob.arrayBuffer resolves an empty buffer for a non-empty image', async () => {
+  class FallbackReader {
+    readAsArrayBuffer() {
+      this.result = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0]);
+      queueMicrotask(() => this.onload && this.onload());
+    }
+  }
+  const fallbackContext = { window: { FileReader: FallbackReader }, Uint8Array, ArrayBuffer, Promise, String, Math, TextEncoder, decodeURIComponent, unescape, atob };
+  vm.createContext(fallbackContext);
+  vm.runInContext(match[1], fallbackContext, { filename: 'xiaoshu-image-format-core-empty-arraybuffer.js' });
+  const file = {
+    name: 'photo.bin',
+    type: 'application/octet-stream',
+    size: 4,
+    slice() { return { arrayBuffer() { return Promise.resolve(new ArrayBuffer(0)); } }; }
+  };
+  const info = await fallbackContext.window.XiaoshuImageFormat.inspectFile(file);
+  assert.equal(info.mime, 'image/jpeg');
+  assert.equal(info.detected, true);
+  assert.equal(info.isJpeg, true);
+});
+
+test('inspects actual DataURL bytes when both file metadata and prefix inspection are generic', () => {
+  const payload = Buffer.from('GIF89a\x01\x00\x01\x00', 'binary').toString('base64');
+  const info = core.inspectDataUrl('data:application/octet-stream;base64,' + payload, 'attachment.bin', 'application/octet-stream');
+  assert.equal(info.mime, 'image/gif');
+  assert.equal(info.detected, true);
+  assert.equal(info.animated, true);
 });
 
 test('normalizes a mislabeled data URL to the detected file signature', () => {

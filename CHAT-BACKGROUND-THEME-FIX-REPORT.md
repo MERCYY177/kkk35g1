@@ -48,26 +48,27 @@
 
 ## 三、改动范围
 
-- 修改：`index.html`
-- 新增：`tests/chat-background-theme-regression.test.js`
-- 新增：`CHAT-BACKGROUND-THEME-FIX-REPORT.md`
-- 不修改头像压缩策略、锁屏壁纸、TA 手机壁纸、消息数据结构、字体、表情包、Android 原生桥接与备份格式。
+- 修改：`index.html`（聊天背景原图读取、主题颜色入口与编辑器、TA 手机壁纸注册）。
+- 修改：`user-image-pipeline.js`（壁纸格式识别回退）。
+- 新增：`tests/chat-background-theme-regression.test.js`、`tests/runtime-wallpaper-theme-regression.py`、`RUN44-RUNTIME-WALLPAPER-THEME-FIX-REPORT.md`。
+- 不修改消息数据结构、字体资源、表情包资源、Android 原生桥接与备份格式；不变更聊天背景原图保存策略。
 
 ## 四、自动化测试结果与验收边界
 
-- `node --test tests/*.test.js`：101/101 通过（含 9 项本次新增回归测试）。
+- `node --test tests/*.test.js`：106/106 通过（含本次文件提供器与主题编辑器回归测试）。
 - `python3 tests/check_html_scripts.py`：主页面 68 段、Moments 4 段、Chat 2 5 段，共 77 段内联 JavaScript 语法通过。
 - `python3 tests/audit_local_android_project.py`：22/22 项 Android/字体静态审计通过。
+- `python3 tests/runtime-wallpaper-theme-regression.py`：通过；实际运行完整页面脚本，验证主题编辑器点击和 JPG/PNG/GIF/WebP 上传。
 - `node --check`：`sticker-core.js`、`media-core.js`、`behavior-core.js`、`custom-font-manager.js` 均通过。
 - `bash -n android-apps/build-three-apks.sh`：通过。
 - `python3 tests/real-image-browser-regression.py`：通过。
 - `python3 tests/user-image-browser-regression.py`：通过。
 
-**验收边界：** Chromium 两个回归脚本分别验证现存图片路径和 IndexedDB/头像壁纸管线，不代表完整传讯页面的真实交互验收。本执行环境此前对完整应用页面导航返回 `ERR_BLOCKED_BY_ADMINISTRATOR`，所以没有声称已完成页面级按钮点击测试。当前也没有 Android SDK/ADB 或用户手机连接，尚未在真实 Android 设备上验证系统文件选择器返回文件与源文件的 SHA-256 一致性，也未在真机确认主题按钮点击和设置持久化。聊天背景上传代码已做 Base64 payload 与源文件字节数校验，保存后会从 IndexedDB 读回逐字符校验；仍建议真机选取一张原图，对比上传前后的图片文件 SHA-256 和显示效果。
+**验收边界：** 新增 Chromium 页面级回归用 `page.set_content` 执行完整页面脚本，并通过文件提供器异常模拟验证主题入口与聊天背景上传；它不代表用户当前 Pages 服务器已更新，也不代表 Android 真机验收。当前仍未在华为手机上验证系统文件选择器、IndexedDB 重启恢复、主题设置重启持久化。聊天背景上传代码会核对 Base64 payload、源文件字节数和 IndexedDB 读回值；真机验收仍需确认文件选择器是否在提供文件前就转换了内容。
 
 ## 五、交付限制
 
 - 本次只生成修复后的完整项目源代码 ZIP。
 - 没有修改 GitHub 仓库、没有推送分支、没有创建 PR、没有触发 GitHub Actions。
 - 没有部署 GitHub Pages，也没有生成 APK。
-- 原压缩包的 456 个文件全部保留；新增 1 个回归测试文件和本报告，修改 `index.html` 与既有图片格式测试文件。
+- 以 Run44 所用完整源代码为基础保留现有模块/资源，另新增运行时回归脚本和本次错误修复报告。

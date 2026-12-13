@@ -168,15 +168,43 @@ function readPrefix(file){
     var part=file;try{if(typeof file.slice==='function')part=file.slice(0,65536);}catch(_sliceError){}
     var fallbackRead=function(){
       if(typeof global.FileReader!=='function'){resolve(new Uint8Array(0));return;}
-      try{var reader=new global.FileReader();reader.onload=function(){resolve(asBytes(reader.result));};reader.onerror=reader.onabort=function(){resolve(new Uint8Array(0));};reader.readAsArrayBuffer(part);}catch(_readerError){resolve(new Uint8Array(0));}
+      try{var reader=new global.FileReader();reader.onload=function(){var bytes=asBytes(reader.result);resolve(bytes);};reader.onerror=reader.onabort=function(){resolve(new Uint8Array(0));};reader.readAsArrayBuffer(part);}catch(_readerError){resolve(new Uint8Array(0));}
     };
     if(part&&typeof part.arrayBuffer==='function'){
-      try{Promise.resolve(part.arrayBuffer()).then(function(buffer){resolve(asBytes(buffer));},fallbackRead);return;}catch(_arrayBufferError){}
+      try{Promise.resolve(part.arrayBuffer()).then(function(buffer){
+        var bytes=asBytes(buffer);
+        // Some Android/WebView content providers expose arrayBuffer() but return an empty
+        // buffer for a non-empty slice. An empty result is not proof that the file is empty.
+        if(bytes.length){resolve(bytes);return;}
+        fallbackRead();
+      },fallbackRead);return;}catch(_arrayBufferError){}
     }
     fallbackRead();
   });
 }
 function inspectFile(file){return readPrefix(file).then(function(bytes){return detectBytes(bytes,file&&file.name,file&&file.type);});}
+function inspectDataUrl(value,name,type){
+  value=String(value||'');
+  var comma=value.indexOf(',');
+  if(comma<0)return detectBytes(new Uint8Array(0),name,type);
+  var meta=value.slice(0,comma),payload=value.slice(comma+1),bytes=new Uint8Array(0);
+  if(/;base64/i.test(meta)){
+    try{
+      payload=payload.replace(/\s/g,'');
+      // Decode only enough base64 to inspect the file signature; never allocate a second full image.
+      var limit=Math.min(payload.length,Math.ceil(65536/3)*4);
+      limit-=limit%4;
+      var binary=typeof global.atob==='function'?global.atob(payload.slice(0,limit)):'';
+      bytes=new Uint8Array(binary.length);
+      for(var i=0;i<binary.length;i++)bytes[i]=binary.charCodeAt(i)&255;
+    }catch(_decodeError){bytes=new Uint8Array(0);}
+  }
+  var declared=(meta.match(/^data:([^;,]+)/i)||[])[1]||'';
+  var info=detectBytes(bytes,name,(/^image\//i.test(declared)?declared:type));
+  if(!info.mime&&/^image\//i.test(declared))info.mime=declared.toLowerCase();
+  if(!info.mime&&/^image\//i.test(String(type||'')))info.mime=String(type).toLowerCase();
+  return info;
+}
 function normalizeDataUrl(value,info,file){
   value=String(value||'');
   if(!/^data:[^,]+,/i.test(value))return '';
@@ -193,7 +221,7 @@ function byteLength(value){
   if(/;base64/i.test(meta)){payload=payload.replace(/\s/g,'');var padding=payload.endsWith('==')?2:(payload.endsWith('=')?1:0);return Math.max(0,Math.floor(payload.length*3/4)-padding);}
   try{var decoded=decodeURIComponent(payload);return typeof TextEncoder==='function'?new TextEncoder().encode(decoded).length:unescape(encodeURIComponent(decoded)).length;}catch(_error){return payload.length;}
 }
-global.XiaoshuImageFormat={detectBytes:detectBytes,inspectFile:inspectFile,normalizeDataUrl:normalizeDataUrl,byteLength:byteLength};
+global.XiaoshuImageFormat={detectBytes:detectBytes,inspectFile:inspectFile,inspectDataUrl:inspectDataUrl,normalizeDataUrl:normalizeDataUrl,byteLength:byteLength};
 })(window);</script>
 <script src="media-core.js"></script>
 <script src="custom-font-manager.js"></script>
@@ -5672,15 +5700,59 @@ function updateBatchPreview() {
             });
         }
 
+        function isQueuedStickerIdCurrentlySendable(stickerId) {
+            stickerId = String(stickerId || '');
+            if (!stickerId) return true;
+            // A queued sticker ID is only a snapshot. The user may delete/hide the
+            // upload after adding it to batchMessages, so resolve it against the live
+            // guarded pool immediately before creating the outgoing message.
+            try {
+                const store = window.xiaoshuStickerStore;
+                if (!store || typeof store.getPool !== 'function' || typeof store.getMessageResources !== 'function') return false;
+                const pool = store.getPool();
+                const resources = store.getMessageResources();
+                if (!Array.isArray(pool) || !resources || typeof resources !== 'object') return false;
+                const src = resources[stickerId];
+                if (typeof src !== 'string' || !src || !pool.includes(src)) return false;
+                if (typeof store.idFor === 'function' && String(store.idFor(src) || '') !== stickerId) return false;
+                return true;
+            } catch (error) {
+                console.warn('[批量发送] 表情有效性检查失败，已阻止发送', error);
+                return false;
+            }
+        }
+
         function sendBatchMessages() {
             if (batchMessages.length === 0) return;
+
+            // Remove stale sticker snapshots before forming the send list. Text and
+            // ordinary image messages in the same batch remain sendable.
+            let skippedDeletedStickers = 0;
+            batchMessages = batchMessages.filter((msg) => {
+                if (!msg || !msg.stickerId) return true;
+                if (isQueuedStickerIdCurrentlySendable(msg.stickerId)) return true;
+                skippedDeletedStickers++;
+                return false;
+            });
+            if (skippedDeletedStickers) {
+                try { updateBatchPreview(); } catch (error) { console.warn('[批量发送] 更新队列预览失败', error); }
+                showNotification(`已跳过 ${skippedDeletedStickers} 个已删除或隐藏的表情；其他消息不受影响`, 'warning', 2600);
+            }
+            if (batchMessages.length === 0) return;
+
             const __xsBatchConversation = 'card';
             const sendingList = batchMessages.map((msg) => ({ text: msg.text || '', image: msg.image || null, stickerId: msg.stickerId || '' }));
             const batchStart = Date.now();
             showNotification(`正在发送 ${sendingList.length} 条消息...`, 'info', 2000);
 
-            // 旧逻辑用 setTimeout 分条 addMessage；如果立刻退出网页，后面的定时器还没执行，整组消息就不会进入保存链。
+            // Re-check each sticker again immediately before addMessage. No async gap
+            // is intentionally introduced between this validation and message creation.
+            let lateSkippedDeletedStickers = 0;
             sendingList.forEach((msg, index) => {
+                if (msg.stickerId && !isQueuedStickerIdCurrentlySendable(msg.stickerId)) {
+                    lateSkippedDeletedStickers++;
+                    return;
+                }
                 addMessage({
                     id: batchStart + '_batch_' + index + '_' + Math.random().toString(16).slice(2),
                     sender: 'user',
@@ -5698,9 +5770,12 @@ function updateBatchPreview() {
                 try { playSound('send'); } catch(e) {}
             });
 
+            if (lateSkippedDeletedStickers) {
+                showNotification(`发送前又跳过了 ${lateSkippedDeletedStickers} 个已删除或隐藏的表情`, 'warning', 2600);
+            }
             try { if (typeof xsQueueChatMessagesSave === 'function') xsQueueChatMessagesSave('batch-send-sync'); } catch(e) {}
 
-            simulateReply(__xsBatchConversation);
+            if (sendingList.length > 0 && lateSkippedDeletedStickers < sendingList.length) simulateReply(__xsBatchConversation);
             isBatchMode = false; batchMessages = [];
             DOMElements.batchBtn.classList.remove('active'); DOMElements.batchPreview.style.display = 'none';
             const placeholder = "";
@@ -10209,7 +10284,9 @@ if (variable === '--radius') { settings.borderRadius = rangeInput.value; throttl
 if (variable === '--message-line-height') { settings.messageLineHeight = parseFloat(rangeInput.value); throttledSaveData && throttledSaveData(); }
 });
 } else if (cfg.type === 'select') {
-const opts = cfg.options.map(o => `<option value="${escapeHtml(o)}" ${String(numVal||cfg.default)===o?'selected':''}>${o}</option>`).join('');
+const safeOptions = (Array.isArray(cfg.options) ? cfg.options : []).map(o => String(o)).filter(o => /^(?:300|400|500|600|700)$/.test(o));
+const selectedOption = String(numVal || parseFloat(cfg.default) || 400);
+const opts = safeOptions.map(o => `<option value="${o}" ${selectedOption===o?'selected':''}>${o}</option>`).join('');
 item.innerHTML = `<label style="font-size:13px;flex:1;">${cfg.label}</label><select data-variable="${variable}" style="padding:5px 10px;border-radius:8px;border:1px solid var(--border-color);background:var(--secondary-bg);color:var(--text-primary);font-size:13px;cursor:pointer;">${opts}</select>`;
 item.querySelector('select').addEventListener('change', (e) => {
 const newVal = e.target.value;
@@ -10322,19 +10399,21 @@ const defaultOption = document.createElement('option');
 defaultOption.value = "current-editing";
 defaultOption.textContent = "当前编辑中...";
 selector.appendChild(defaultOption);
-if (customThemes.length > 0) {
+const themeList = Array.isArray(customThemes) ? customThemes.filter(theme => theme && typeof theme === 'object' && typeof theme.id === 'string') : [];
+if (themeList.length > 0) {
 const customGroup = document.createElement('optgroup');
 customGroup.label = "我的自定义主题";
-customThemes.forEach(theme => {
+themeList.forEach(theme => {
 const option = document.createElement('option');
 option.value = theme.id;
-option.textContent = theme.name;
+option.textContent = String(theme.name || '未命名主题');
 customGroup.appendChild(option);
 });
 selector.appendChild(customGroup);
 }
-if (settings.colorTheme.startsWith('custom-')) {
-selector.value = settings.colorTheme;
+const activeTheme = String(settings && settings.colorTheme || 'blue');
+if (activeTheme.startsWith('custom-') && themeList.some(theme => theme.id === activeTheme)) {
+selector.value = activeTheme;
 } else {
 selector.value = "current-editing";
 }
@@ -11495,8 +11574,6 @@ showNotification('正在读取原始图片，不会压缩或重新编码...', 'i
 }
 try {
 const formatCore = window.XiaoshuImageFormat;
-const info = formatCore && formatCore.inspectFile ? await formatCore.inspectFile(file) : null;
-if (!info || !/^image\//i.test(info.mime || '')) throw new Error('背景图片格式无法识别');
 const originalDataUrl = await new Promise((resolve, reject) => {
 const reader = new FileReader();
 reader.onload = () => resolve(String(reader.result || ''));
@@ -11504,7 +11581,15 @@ reader.onerror = () => reject(reader.error || new Error('背景图片读取失�
 reader.onabort = () => reject(new Error('背景图片读取已取消'));
 try { reader.readAsDataURL(file); } catch (readError) { reject(readError); }
 });
-if (!/^data:image\//i.test(originalDataUrl)) throw new Error('背景图片读取结果无效');
+if (!/^data:/i.test(originalDataUrl)) throw new Error('背景图片读取结果无效');
+let info = null;
+if (formatCore && formatCore.inspectFile) {
+  try { info = await formatCore.inspectFile(file); } catch (inspectError) { console.warn('[聊天背景] 文件前缀读取失败，改用完整读取结果识别格式', inspectError); }
+}
+if ((!info || !info.detected || !/^image\//i.test(info.mime || '')) && formatCore && formatCore.inspectDataUrl) {
+  info = formatCore.inspectDataUrl(originalDataUrl, file.name, file.type);
+}
+if (!info || !/^image\//i.test(info.mime || '')) throw new Error('无法识别图片实际格式；请重新从相册选择原图');
 const base64 = formatCore && formatCore.normalizeDataUrl
   ? formatCore.normalizeDataUrl(originalDataUrl, info, file)
   : originalDataUrl;
@@ -19236,10 +19321,12 @@ function cssUrl(v){return /gradient\(/i.test(String(v))?String(v):'url("'+String
   }
   function register(){
     api.renderCameraWallpaper=renderCamera;
-    api.applyStoredWallpaper=applyStoredWallpaper;
+    api.applyStoredWallpaper=function(){
+      return loadWallpaperAsync(function(value){ syncWallpaperVariable(value); });
+    };
     return true;
   }
-  applyStoredWallpaper();
+  // The phone shell is created later. Register first; showTaPhone calls this after the shell exists.
   register();
 })();
 </script>

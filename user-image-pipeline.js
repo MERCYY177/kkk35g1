@@ -217,14 +217,45 @@
     options = options || {};
     if (!file) throw makeError('没有选择图片', 'IMAGE_FILE_MISSING');
     if (Number(file.size || 0) > MAX_SOURCE_BYTES) throw makeError('图片原文件超过 16MB，请先缩小图片', 'IMAGE_SOURCE_TOO_LARGE');
-    var info = format && typeof format.inspectFile === 'function' ? await format.inspectFile(file) : null;
-    if (!info || !info.detected || !/^image\/(?:jpeg|png|gif|webp|avif|bmp)$/i.test(info.mime || '')) {
-      throw makeError('文件内容不是受支持的图片格式', 'IMAGE_FORMAT_UNSUPPORTED');
-    }
+
+    // Read the real file once first. On Android/WebView some document providers expose a
+    // File-like object whose slice().arrayBuffer() returns zero bytes even though FileReader
+    // can read the image successfully. Never reject solely on that empty prefix result.
     var raw = await readAsDataUrl(file);
+    if (!/^data:/i.test(raw)) throw makeError('图片读取结果无效，请重新选择图片', 'IMAGE_DATA_INVALID');
+    var rawBytes = byteLength(raw);
+    var reportedBytes = Number(file.size || 0);
+    if (!rawBytes || (reportedBytes > 0 && rawBytes !== reportedBytes)) {
+      throw makeError('图片读取不完整（读取 ' + rawBytes + ' 字节，文件报告 ' + reportedBytes + ' 字节），请重新从相册选择原图', 'IMAGE_READ_LENGTH_MISMATCH');
+    }
+
+    var info = null;
+    if (format && typeof format.inspectFile === 'function') {
+      try { info = await format.inspectFile(file); }
+      catch (inspectError) { console.warn('[user-image-pipeline] file prefix inspection failed; trying DataURL bytes', inspectError); }
+    }
+    if ((!info || !info.detected || !/^image\//i.test(info.mime || '')) && format && typeof format.inspectDataUrl === 'function') {
+      info = format.inspectDataUrl(raw, file.name, file.type);
+    }
+
+    var rawMime = (raw.match(/^data:([^;,]+)/i) || [])[1] || '';
+    var mime = info && /^image\//i.test(info.mime || '') ? info.mime : '';
+    if (!mime && /^image\//i.test(rawMime)) mime = rawMime.toLowerCase();
+    if (!mime && /^image\//i.test(String(file.type || ''))) mime = String(file.type).toLowerCase();
+    if (!mime) throw makeError('无法识别图片格式。请从相册选择 JPG、PNG、GIF 或 WebP 原图后重试', 'IMAGE_FORMAT_UNSUPPORTED');
+    if (!/^image\/(?:jpeg|png|gif|webp|avif|bmp|svg\+xml)$/i.test(mime)) {
+      throw makeError('当前 WebView 不支持解码这种图片格式：' + mime, 'IMAGE_FORMAT_UNSUPPORTED');
+    }
+    info = info || { mime: mime, detected: false, animated: false, isJpeg: mime === 'image/jpeg' };
+    if (!info.mime || !/^image\//i.test(info.mime)) info.mime = mime;
     if (format && typeof format.normalizeDataUrl === 'function') raw = format.normalizeDataUrl(raw, info, file);
+    if (!/^data:image\/[a-z0-9.+-]+;base64,/i.test(raw)) {
+      raw = raw.replace(/^data:[^;,]+/i, 'data:' + mime);
+    }
     if (!/^data:image\/[a-z0-9.+-]+;base64,/i.test(raw)) throw makeError('无法识别图片文件内容', 'IMAGE_DATA_INVALID');
-    return prepareDataUrl(raw, options.kind || 'wallpaper', { maxBytes: options.maxBytes, maxDimension: options.maxDimension, animated: !!info.animated, animatedMaxBytes: options.animatedMaxBytes });
+
+    // prepareDataUrl performs the actual Image decode; a MIME hint alone is never accepted.
+    return prepareDataUrl(raw, options.kind || 'wallpaper', { maxBytes: options.maxBytes, maxDimension: options.maxDimension, animated: !!(info && info.animated), animatedMaxBytes: options.animatedMaxBytes });
   }
 
   function repository() {

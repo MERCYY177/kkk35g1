@@ -92,6 +92,28 @@ test('nine built-in app themes are selectable and the theme editor remains avail
   assert.match(html, /settings\.customThemeColors = \{\}/);
 });
 
+
+test('chat background upload reads DataURL bytes before trusting Android file-provider MIME metadata', () => {
+  const upload = blockBetween(html, "const bgInput = document.getElementById('bg-gallery-input');", 'const autoSendToggle = document.getElementById(\'auto-send-toggle\');');
+  assert.ok(upload.indexOf('reader.readAsDataURL(file)') < upload.indexOf('formatCore.inspectFile(file)'));
+  assert.match(upload, /formatCore\.inspectDataUrl\(originalDataUrl, file\.name, file\.type\)/);
+  assert.match(html, /if\(bytes\.length\)\{resolve\(bytes\);return;\}\s*fallbackRead\(\);/);
+});
+
+test('theme editor does not call an escape helper from a different inline-script scope', () => {
+  const editor = blockBetween(html, 'function populateThemeEditor(currentColors = null)', 'function sanitizeThemeValue(variable, value)');
+  assert.match(editor, /safeOptions =/);
+  assert.match(editor, /300\|400\|500\|600\|700/);
+  assert.doesNotMatch(editor, /escapeHtml\(/);
+});
+
+test('TA phone camera wallpaper module registers a real async restore callback and no longer calls an undefined function', () => {
+  const phone = blockBetween(html, '<script id="xiaoshu-ta-phone-camera-and-sms-v1-js">', '</script>');
+  assert.match(phone, /api\.applyStoredWallpaper=function\(\)\{/);
+  assert.match(phone, /loadWallpaperAsync\(function\(value\)\{ syncWallpaperVariable\(value\); \}\)/);
+  assert.doesNotMatch(phone, /\n\s*applyStoredWallpaper\(\);/);
+});
+
 test('black-white remains a valid application theme instead of being forcibly reset to blue on first launch', () => {
   const update = blockBetween(html, 'const updateUI = () => {', 'const _pillSyncMap = {');
   assert.match(update, /settings\.colorTheme === 'gold'/);

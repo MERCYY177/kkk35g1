@@ -77,9 +77,10 @@ def main():
     source = INDEX.read_text(encoding="utf-8")
     # srcdoc source is stored as text/plain with safe closing-tag sentinels.
     embedded = {}
-    for page_id, sentinel in (
-        ("xiaoshuCircleSource", "__XIAOSHU_CIRCLE_SCRIPT_CLOSE__"),
-        ("xiaoshuChat2Source", "__XIAOSHU_CHAT2_SCRIPT_CLOSE__"),
+    for page_id, sentinel, needs_font_manager in (
+        ("xiaoshuCircleSource", "__XIAOSHU_CIRCLE_SCRIPT_CLOSE__", True),
+        ("xiaoshuChat2Source", "__XIAOSHU_CHAT2_SCRIPT_CLOSE__", True),
+        ("kkk35gInteractionSource", "__KKK35G_INTERACTION_SCRIPT_CLOSE__", False),
     ):
         match = re.search(
             rf'<script\s+id="{re.escape(page_id)}"\s+type="text/plain">(.*?)</script>',
@@ -90,9 +91,30 @@ def main():
             print(f"Missing embedded page source: {page_id}", file=sys.stderr)
             return 2
         embedded[page_id] = match.group(1).replace(sentinel, "</script>")
-        if "custom-font-manager.js" not in embedded[page_id]:
+        if needs_font_manager and "custom-font-manager.js" not in embedded[page_id]:
             print(f"{page_id} does not load its own custom-font-manager.js", file=sys.stderr)
             return 3
+
+    interaction = embedded["kkk35gInteractionSource"]
+    font_manager = (ROOT / "custom-font-manager.js").read_text(encoding="utf-8")
+    for required in (
+        "const STATE_IDB_KEY='kkk35g_interaction_hub_state_v1'",
+        "function syncInteractionFont()",
+        "function flushQuietSave()",
+        "async function importLeafMediaMap(map)",
+    ):
+        if required not in interaction:
+            print(f"Interaction leaf regression guard missing: {required}", file=sys.stderr)
+            return 7
+    if "TA随机替我选" in interaction:
+        print("Obsolete leaf random-choice subtitle is still present", file=sys.stderr)
+        return 8
+    if "getCurrentFontRecord" not in font_manager:
+        print("Local font manager does not expose the current font record to embedded modules", file=sys.stderr)
+        return 9
+    if "kkk35g_interaction_hub_state_v1" not in source:
+        print("Interaction IndexedDB state key is not registered in the full-backup collector", file=sys.stderr)
+        return 10
 
     with tempfile.TemporaryDirectory(prefix="chuanxun-js-check-") as tempdir:
         ok, main_count = check(executable_blocks(source), "main", tempdir)
@@ -104,8 +126,11 @@ def main():
         chat_ok, chat_count = check(executable_blocks(embedded["xiaoshuChat2Source"]), "chat2", tempdir)
         if not chat_ok:
             return 6
+        interaction_ok, interaction_count = check(executable_blocks(embedded["kkk35gInteractionSource"]), "interaction", tempdir)
+        if not interaction_ok:
+            return 11
 
-    print(f"JavaScript syntax OK: main={main_count}, moments={circle_count}, chat2={chat_count}; total={main_count + circle_count + chat_count}")
+    print(f"JavaScript syntax OK: main={main_count}, moments={circle_count}, chat2={chat_count}, interaction={interaction_count}; total={main_count + circle_count + chat_count + interaction_count}")
     return 0
 
 

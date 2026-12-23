@@ -22208,7 +22208,7 @@ body.with-background-image::after{background-image:none!important;}
   </section>
 
   <section class="screen" id="leafScreen"><div class="page">
-    <div class="top"><button class="back" data-go="home">‹</button><div class="top-copy"><div class="top-title">叶子</div><div class="top-sub">一个问题，多个选项；TA随机替我选。</div></div><button class="top-action" data-go="leafRecords" type="button">记录</button></div>
+    <div class="top"><button class="back" data-go="home">‹</button><div class="top-copy"><div class="top-title">叶子</div></div><button class="top-action" data-go="leafRecords" type="button">记录</button></div>
     <div id="leafCard"></div>
   </div></section>
 
@@ -22331,6 +22331,8 @@ body.with-background-image::after{background-image:none!important;}
 const KKK35G_EMBEDDED=(window.parent&&window.parent!==window);
 if(KKK35G_EMBEDDED)document.documentElement.classList.add('kkk35g-embedded');
 const SAVE_KEY='kkk35g_interaction_hub_v1';
+const STATE_IDB_KEY='kkk35g_interaction_hub_state_v1';
+let interactionSaveQueue=Promise.resolve();
 const OLD_LEAF_KEY='leaf_choice_split_no_repeat_v1';
 const OLD_GRASS_KEY='darkdoor_v14_today_pending';
 const FORMAT_TYPE='kkk35g-interaction-hub-backup';
@@ -22416,7 +22418,7 @@ async function migrateInlineLeafImages(){
     for(const item of safeArray(next.pools&&next.pools.leaf))item.images=await convert(item.images);
     if(next.drafts&&next.drafts.leaf)next.drafts.leaf.images=await convert(next.drafts.leaf.images);
     for(const r of safeArray(next.records)){if(r&&r.type==='leaf'&&r.payload)r.payload.images=await convert(r.payload.images)}
-    if(changed){next.meta=next.meta||{};next.meta.leafMediaMigratedAt=Date.now();state=next;if(!save()){state=before;throw new Error('旧图片媒体已写入，但主状态写入失败；旧内联数据已保留')}}
+    if(changed){next.meta=next.meta||{};next.meta.leafMediaMigratedAt=Date.now();state=next;if(!await save()){state=before;throw new Error('旧图片媒体已写入，但主状态写入失败；旧内联数据已保留')}}
   }catch(error){state=before;throw error}
   await loadLeafMediaForState(state);return changed;
 }
@@ -22428,8 +22430,10 @@ function collectLeafMediaSnapshotSync(st){
 }
 async function importLeafMediaMap(map){
   map=map&&typeof map==='object'?map:{};
+  const validRefs=Object.keys(map).filter(ref=>isLeafMediaRef(ref)&&isLeafInlineImage(map[ref]));
+  if(!validRefs.length)return [];
   const repo=leafMediaRepository(),created=[];
-  try{for(const ref of Object.keys(map)){
+  try{for(const ref of validRefs){
     const data=String(map[ref]||'');if(!isLeafMediaRef(ref)||!isLeafInlineImage(data))continue;
     if(leafImageHash(data)!==ref)throw new Error('叶子图片校验失败：'+ref);
     leafPendingMediaRefs.add(ref);try{const result=await repo.putVerified(leafMediaKey(ref),data,{kind:'leaf-import'});if(!result.existed)created.push(ref);leafMediaCache[ref]=data;}finally{leafPendingMediaRefs.delete(ref);}
@@ -22560,27 +22564,76 @@ function normalizeState(raw){
   base.meta.updatedAt=Date.now();
   return base;
 }
-function load(){
-  const existing=parseStored(SAVE_KEY);
-  state=existing?normalizeState(existing):normalizeState(migrateOldData());
-  saveQuiet();applyFontScale();
+function interactionStateStore(){return leafMediaStore()}
+async function writeInteractionState(snapshot){
+  const store=interactionStateStore();
+  if(!store||typeof store.setItem!=='function'||typeof store.getItem!=='function')throw new Error('当前环境没有可用的 IndexedDB 状态存储');
+  const task=interactionSaveQueue.catch(()=>{}).then(async()=>{
+    await store.setItem(STATE_IDB_KEY,snapshot);
+    const check=await store.getItem(STATE_IDB_KEY);
+    if(!check||Number(check.meta&&check.meta.updatedAt)!==Number(snapshot.meta&&snapshot.meta.updatedAt))throw new Error('IndexedDB 状态写入后校验失败');
+    return true;
+  });
+  interactionSaveQueue=task;await task;return true;
 }
-function save(){
+async function load(){
+  const legacy=parseStored(SAVE_KEY);
+  let stored=null,readError=null;
+  if(!legacy){
+    const store=interactionStateStore();
+    if(store&&typeof store.getItem==='function'){try{stored=await store.getItem(STATE_IDB_KEY)}catch(e){readError=e;console.warn('[互动工具] IndexedDB 状态读取失败',e)}}
+  }
+  if(legacy){state=normalizeState(legacy);if(!await save())notifySaveFailure()}
+  else if(stored&&typeof stored==='object')state=normalizeState(stored);
+  else{
+    if(readError&&!parseStored(OLD_LEAF_KEY)&&!parseStored(OLD_GRASS_KEY))throw readError;
+    state=normalizeState(migrateOldData());if(!await save())notifySaveFailure();
+  }
+  applyFontScale();
+}
+async function save(){
   state.meta=state.meta||{};state.meta.updatedAt=Date.now();
-  let raw='';
-  try{raw=JSON.stringify(state)}catch(e){console.warn('[互动工具] 状态序列化失败',e);return false}
+  let snapshot,raw='';
+  try{snapshot=deepClone(state);raw=JSON.stringify(snapshot)}catch(e){console.warn('[互动工具] 状态序列化失败',e);return false}
+  try{
+    await writeInteractionState(snapshot);
+    try{localStorage.removeItem(SAVE_KEY)}catch(e){console.warn('[互动工具] 清理旧状态副本失败',e)}
+    return true;
+  }catch(e){console.warn('[互动工具] IndexedDB 状态保存失败，尝试旧存储兼容路径',e)}
   let localOk=false,parentOk=false;
   try{localStorage.setItem(SAVE_KEY,raw);localOk=localStorage.getItem(SAVE_KEY)===raw}catch(e){console.warn('[互动工具] 主状态写入失败',e)}
-  if(KKK35G_EMBEDDED){
-    try{if(window.parent&&typeof window.parent.xiaoshuWriteEmbeddedStorageStrict==='function')parentOk=!!window.parent.xiaoshuWriteEmbeddedStorageStrict(SAVE_KEY,raw);else window.parent.postMessage({type:'kkk35g-interaction-storage-set',key:SAVE_KEY,value:raw},'*')}catch(e){}
-  }
+  if(KKK35G_EMBEDDED){try{if(window.parent&&typeof window.parent.xiaoshuWriteEmbeddedStorageStrict==='function')parentOk=!!window.parent.xiaoshuWriteEmbeddedStorageStrict(SAVE_KEY,raw);else window.parent.postMessage({type:'kkk35g-interaction-storage-set',key:SAVE_KEY,value:raw},'*')}catch(e){}}
   return !!(localOk||parentOk);
 }
-function notifySaveFailure(){const now=Date.now();if(now-lastSaveFailureToast>2200){lastSaveFailureToast=now;toast('保存失败：浏览器存储空间不足或写入被拒绝')}}
-function saveQuiet(){const ok=save();if(!ok)notifySaveFailure();return ok}
-function commit(successText){const ok=save();if(!ok){notifySaveFailure();return false}if(successText)toast(successText);return true}
-function mutateAndCommit(mutator,successText){const before=deepClone(state);try{mutator();if(commit(successText))return true;}catch(e){console.warn('[互动工具] 修改失败',e)}state=before;notifySaveFailure();return false}
+function notifySaveFailure(){const now=Date.now();if(now-lastSaveFailureToast>2200){lastSaveFailureToast=now;toast('保存失败：IndexedDB 和本地存储均无法写入；请先导出备份')}}
+async function saveQuiet(){const ok=await save();if(!ok)notifySaveFailure();return ok}
+async function commit(successText){const ok=await save();if(!ok){notifySaveFailure();return false}if(successText)toast(successText);return true}
+async function mutateAndCommit(mutator,successText){const before=deepClone(state);try{mutator();if(await commit(successText))return true;}catch(e){console.warn('[互动工具] 修改失败',e)}state=before;notifySaveFailure();return false}
 function applyFontScale(){document.documentElement.style.setProperty('--font-scale',String(clamp(state.ui&&state.ui.fontScale,80,120,100)/100))}
+let interactionFontFace=null,interactionFontId=null,interactionFontSyncGeneration=0;
+function clearInteractionFont(){const old=interactionFontFace;interactionFontFace=null;interactionFontId=null;if(old){try{document.fonts.delete(old)}catch(e){}}const root=document.documentElement;root.classList.remove('chuanxun-interaction-font-active');root.style.removeProperty('--chuanxun-local-font-family');root.style.removeProperty('--font-family');root.style.removeProperty('--message-font-family')}
+async function syncInteractionFont(){
+  const generation=++interactionFontSyncGeneration;
+  try{
+    const manager=KKK35G_EMBEDDED&&window.parent&&window.parent.ChuanXunFontManager;
+    if(!manager||typeof manager.getCurrentFontRecord!=='function')return false;
+    const record=await manager.getCurrentFontRecord();
+    if(generation!==interactionFontSyncGeneration)return false;
+    if(!record||!record.id||!record.blob){clearInteractionFont();return true}
+    if(interactionFontId===record.id&&interactionFontFace&&interactionFontFace.status==='loaded')return true;
+    const family='ChuanXunLocalFont_'+String(record.id).replace(/[^a-zA-Z0-9_]/g,'_');
+    const url=URL.createObjectURL(record.blob);let face;
+    try{face=new FontFace(family,'url("'+url+'")',{display:'swap'});await face.load()}finally{try{URL.revokeObjectURL(url)}catch(e){}}
+    if(generation!==interactionFontSyncGeneration){try{document.fonts.delete(face)}catch(e){}return false}
+    document.fonts.add(face);const previous=interactionFontFace;interactionFontFace=face;interactionFontId=record.id;
+    const root=document.documentElement;root.classList.add('chuanxun-interaction-font-active');
+    root.style.setProperty('--chuanxun-local-font-family','"'+family+'", sans-serif');root.style.setProperty('--font-family','"'+family+'", sans-serif');root.style.setProperty('--message-font-family','"'+family+'", sans-serif');
+    if(previous&&previous!==face){try{document.fonts.delete(previous)}catch(e){}}
+    return true;
+  }catch(e){console.warn('[互动工具] 自定义字体同步失败',e);return false}
+}
+function installInteractionFontSync(){const sync=()=>{syncInteractionFont()};try{if(KKK35G_EMBEDDED&&window.parent)window.parent.addEventListener('chuanxunfontchange',sync)}catch(e){}window.addEventListener('message',function(event){const data=event&&event.data;if(data&&data.origin==='chuanxun-font-manager'&&data.type==='font-current-changed')sync()});sync()}
+function installInteractionFontCss(){if(document.getElementById('chuanxun-interaction-local-font-css'))return;const style=document.createElement('style');style.id='chuanxun-interaction-local-font-css';style.textContent='html.chuanxun-interaction-font-active body,html.chuanxun-interaction-font-active body :not(i):not(svg):not(path):not(.fa):not(.fas):not(.far):not(.fab):not(.fa-solid):not(.fa-regular):not(.fa-brands):not([class*="fa-"]):not(.material-icons):not(.material-symbols-outlined):not(.iconfont):not(.emoji):not(.sticker):not([data-preserve-font]){font-family:var(--chuanxun-local-font-family,sans-serif)!important;}html.chuanxun-interaction-font-active input,html.chuanxun-interaction-font-active textarea,html.chuanxun-interaction-font-active select,html.chuanxun-interaction-font-active button,html.chuanxun-interaction-font-active input::placeholder,html.chuanxun-interaction-font-active textarea::placeholder{font-family:var(--chuanxun-local-font-family,sans-serif)!important;}';document.head.appendChild(style)}
 function updateClock(){const d=new Date(),p=n=>String(n).padStart(2,'0');$('clockText').textContent=`${p(d.getHours())}:${p(d.getMinutes())}`;$('dateText').textContent=`${d.getMonth()+1}月${d.getDate()}日，${['星期日','星期一','星期二','星期三','星期四','星期五','星期六'][d.getDay()]}`}
 
 const MODULES={
@@ -22601,7 +22654,7 @@ function go(name){
   if(name==='home')renderHome();if(name==='leaf'){renderLeaf();if(state.drafts.leaf)loadLeafMediaForState({pools:{leaf:[]},drafts:{leaf:state.drafts.leaf},records:[]}).then(renderLeaf).catch(()=>{});}if(name==='leafRecords'){renderLeafRecords();loadLeafMediaForState({pools:{leaf:[]},drafts:{leaf:null},records:state.records.filter(r=>r.type==='leaf')}).then(renderLeafRecords).catch(()=>{});}if(name==='can')renderCanMain();if(name==='canPlay')renderCanPlay();if(name==='today')renderToday();if(name==='todayPending')renderTodayPending();if(name==='tree')renderTreeMain();if(name==='treeBox')renderTreeBox();if(name==='settings'){renderSettings();loadLeafMediaForState({pools:{leaf:state.pools.leaf},drafts:{leaf:null},records:[]}).then(renderSettings).catch(()=>{});}
 }
 function addRecord(type,payload){const r={id:nowId(),type,time:Date.now(),payload:deepClone(payload||{})};state.records.unshift(r);return r}
-function deleteRecord(id){const ok=mutateAndCommit(()=>{state.records=state.records.filter(r=>r.id!==id)},'已删除');renderCurrent();if(ok)setTimeout(()=>gcLeafMedia().catch(()=>{}),0);return ok}
+async function deleteRecord(id){const ok=await mutateAndCommit(()=>{state.records=state.records.filter(r=>r.id!==id)},'已删除');renderCurrent();if(ok)setTimeout(()=>gcLeafMedia().catch(()=>{}),0);return ok}
 function renderCurrent(){go(currentScreen)}
 
 function cleanLeafDrawnIds(){const ids=new Set(state.pools.leaf.map(x=>x.id));state.leafDrawnIds=state.leafDrawnIds.filter(id=>ids.has(id))}
@@ -22612,29 +22665,29 @@ function availableLeafIds(avoidCurrent=true){
   if(avoidCurrent&&currentId&&available.length>1)available=available.filter(id=>id!==currentId);
   return available;
 }
-function drawLeaf(avoidCurrent){
+async function drawLeaf(avoidCurrent){
   if(!state.pools.leaf.length){toast('叶子题库是空的');return false}
   const before=deepClone(state);
   const ids=availableLeafIds(avoidCurrent);if(!ids.length){state=before;toast('叶子题库是空的');return false}
   const id=rand(ids),item=state.pools.leaf.find(x=>x.id===id);if(!item){state=before;return false}
   if(!state.leafDrawnIds.includes(id))state.leafDrawnIds.push(id);
   state.drafts.leaf=deepClone(item);delete state.drafts.leaf.choice;delete state.drafts.leaf.chosenAt;delete state.drafts.leaf.mistapPending;delete state.drafts.leaf.recordId;delete state.drafts.leaf.mistapChecked;delete state.drafts.leaf.mistapCheckAnswer;state.drafts.leaf.rejectedChoices=[];state.drafts.leaf.choiceTrail=[];
-  if(commit())return true;state=before;return false;
+  if(await commit())return true;state=before;return false;
 }
 function leafAvailableChoices(d){const rejected=new Set(uniqueStrings(d&&d.rejectedChoices));return safeArray(d&&d.options).filter(o=>!rejected.has(String(o)))}
 function finalizeLeafChoice(d){
   const trail=uniqueStrings(d.choiceTrail);const r=addRecord('leaf',{question:d.question,choice:d.choice,options:deepClone(d.options),images:deepClone(normalizeLeafImages(d.images)),questionId:d.id||null,correctionTrail:trail.length>1?trail:[]});
   d.recordId=r.id;d.mistapPending=false;return r;
 }
-function chooseLeaf(rollbackState){
+async function chooseLeaf(rollbackState){
   const before=rollbackState||deepClone(state),d=state.drafts.leaf;if(!d||!safeArray(d.options).length){if(rollbackState)state=before;toast('没有可选择的题');return false}if(d.choice)return false;
   const available=leafAvailableChoices(d);if(!available.length){if(rollbackState)state=before;toast('这一题没有剩余选项了');return false}
   d.choice=rand(available);d.chosenAt=Date.now();d.choiceTrail=safeArray(d.choiceTrail).concat([d.choice]);delete d.mistapChecked;delete d.mistapCheckAnswer;delete d.mistapPending;
   finalizeLeafChoice(d);
-  if(!commit()){state=before;renderLeaf();return false}
+  if(!await commit()){state=before;renderLeaf();return false}
   renderLeaf();return true;
 }
-function checkLeafMistap(){
+async function checkLeafMistap(){
   const d=state.drafts.leaf;if(!d||!d.choice||d.mistapPending||d.mistapChecked)return;
   const before=deepClone(state);d.mistapChecked=true;
   const available=leafAvailableChoices(d),otherChoices=available.filter(o=>o!==d.choice),rate=clamp(state.settings&&state.settings.leafMistapRate,0,100,10);
@@ -22644,9 +22697,9 @@ function checkLeafMistap(){
     d.rejectedChoices=uniqueStrings(safeArray(d.rejectedChoices).concat([d.choice]));
     d.mistapPending=true;
   }else d.mistapCheckAnswer='no';
-  if(!commit())state=before;renderLeaf();
+  if(!await commit())state=before;renderLeaf();
 }
-function retryLeafChoice(){const d=state.drafts.leaf;if(!d||!d.mistapPending)return;const before=deepClone(state);delete d.choice;delete d.chosenAt;delete d.mistapChecked;delete d.mistapCheckAnswer;d.mistapPending=false;chooseLeaf(before)}
+async function retryLeafChoice(){const d=state.drafts.leaf;if(!d||!d.mistapPending)return;const before=deepClone(state);delete d.choice;delete d.chosenAt;delete d.mistapChecked;delete d.mistapCheckAnswer;d.mistapPending=false;await chooseLeaf(before)}
 function renderLeaf(){
   const d=state.drafts.leaf,card=$('leafCard');
   if(!d){card.innerHTML=`<button class="btn primary block" id="drawLeafBtn">抽问题</button>`}
@@ -22677,11 +22730,11 @@ function renderCanPlay(){
   const list=state.records.filter(r=>r.type==='can'&&r.payload.dir===currentCanDir);
   $('canPlayRecords').innerHTML=list.length?list.map(r=>`<div class="record"><div class="record-head"><span>${canTitle(currentCanDir)}</span><span>${time(r.time)}</span></div><div class="rmain">${esc(r.payload.question)}</div><div class="answer-pill">回答：${esc(r.payload.answer)}</div><div class="row"><button class="btn small" data-copy-record="${esc(r.id)}">复制</button><button class="btn small danger" data-delete-record="${esc(r.id)}">删除</button></div></div>`).join(''):'<div class="empty">还没有记录。</div>';
 }
-function nextCanQuestion(doSave=true){const pool=canPool(currentCanDir);if(!pool.length){toast('这个题库是空的');return false}if(doSave){if(!mutateAndCommit(()=>{state.drafts.can[currentCanDir]=rand(pool)}))return false}else state.drafts.can[currentCanDir]=rand(pool);renderCanPlay();return true}
+async function nextCanQuestion(doSave=true){const pool=canPool(currentCanDir);if(!pool.length){toast('这个题库是空的');return false}if(doSave){if(!await mutateAndCommit(()=>{state.drafts.can[currentCanDir]=rand(pool)}))return false}else state.drafts.can[currentCanDir]=rand(pool);renderCanPlay();return true}
 
 function clearTodayDraft(){state.drafts.today=null;state.drafts.todayAnswer='';state.drafts.todayMode=null}
 function answerModeText(mode){return mode==='short'?'一句答':'正常答'}
-function drawToday(){if(!state.pools.today.length){toast('今日说法题库是空的');return false}return mutateAndCommit(()=>{state.drafts.today={question:rand(state.pools.today)};state.drafts.todayAnswer='';state.drafts.todayMode=null})}
+async function drawToday(){if(!state.pools.today.length){toast('今日说法题库是空的');return false}return await mutateAndCommit(()=>{state.drafts.today={question:rand(state.pools.today)};state.drafts.todayAnswer='';state.drafts.todayMode=null})}
 function renderToday(){
   const d=normalizeTodayDraft(state.drafts.today);state.drafts.today=d;
   const pending=`<button class="btn ghost block" data-go="todayPending">暂存问题（${state.todayPending.length}）</button>`;
@@ -22691,9 +22744,9 @@ function renderToday(){
   const list=state.records.filter(r=>r.type==='today');
   $('todayRecords').innerHTML=list.length?list.map(r=>{const p=r.payload||{};return `<div class="record"><div class="record-head"><span>今日说法</span><span>${time(r.time)}</span></div><div class="rmain">问题：${esc(p.question)}</div><div class="answer-pill">回答方式：${answerModeText(p.answerMode)}</div><div class="answer-pill">回答内容：${esc(p.answer)}</div><div class="status">${p.tempTime?`原暂存时间：${time(p.tempTime)}\n`:''}回答时间：${time(p.answeredAt||r.time)}\n${p.confirmed?'已确认收到':'等待确认收到'}</div><div class="row"><button class="btn small" data-copy-record="${esc(r.id)}">复制</button><button class="btn small danger" data-delete-record="${esc(r.id)}">删除</button></div></div>`}).join(''):'<div class="empty">还没有回答记录。</div>';
 }
-function stashToday(){const d=normalizeTodayDraft(state.drafts.today);if(!d){toast('没有可暂存的问题');return}if(d.tempId){mutateAndCommit(()=>{clearTodayDraft()},'继续暂存');renderToday();return}mutateAndCommit(()=>{state.todayPending.unshift({id:nowId(),question:d.question,tempTime:Date.now()});clearTodayDraft()},'已暂存');renderToday()}
+async function stashToday(){const d=normalizeTodayDraft(state.drafts.today);if(!d){toast('没有可暂存的问题');return}if(d.tempId){await mutateAndCommit(()=>{clearTodayDraft()},'继续暂存');renderToday();return}await mutateAndCommit(()=>{state.todayPending.unshift({id:nowId(),question:d.question,tempTime:Date.now()});clearTodayDraft()},'已暂存');renderToday()}
 function renderTodayPending(){const list=state.todayPending;$('todayPendingCard').innerHTML=list.length?list.map(item=>`<div class="record"><div class="record-head"><span>暂存中</span><span>${time(item.tempTime)}</span></div><div class="rmain">${esc(item.question)}</div><div class="row"><button class="btn small primary" data-answer-pending="normal" data-pending-id="${esc(item.id)}">正常答</button><button class="btn small" data-answer-pending="short" data-pending-id="${esc(item.id)}">一句答</button><button class="btn small danger" data-delete-pending="${esc(item.id)}">删除</button></div></div>`).join(''):'<div class="empty">还没有暂存问题。</div>'}
-function answerPending(id,mode){const item=state.todayPending.find(x=>x.id===id);if(!item)return;if(mutateAndCommit(()=>{state.drafts.today={question:item.question,tempId:item.id,tempTime:item.tempTime};state.drafts.todayAnswer='';state.drafts.todayMode=mode}))go('today')}
+async function answerPending(id,mode){const item=state.todayPending.find(x=>x.id===id);if(!item)return;if(await mutateAndCommit(()=>{state.drafts.today={question:item.question,tempId:item.id,tempTime:item.tempTime};state.drafts.todayAnswer='';state.drafts.todayMode=mode}))go('today')}
 
 function renderTreeMain(){$('treeMainCard').innerHTML=`<div class="grid2"><button class="choice" data-open-tree="received">我收到的</button><button class="choice" data-open-tree="sent">我放进去的</button></div>`}
 function renderTreeBox(){
@@ -22724,7 +22777,7 @@ function renderCanPool(){
 function renderSimplePool(key){const arr=state.pools[key],el=$(`${key}PoolList`);el.innerHTML=arr.length?arr.map((line,i)=>`<div class="pool-item"><div class="pool-item-text">${esc(line)}</div><button class="btn small danger" data-delete-simple="${key}" data-delete-index="${i}">删除</button></div>`).join(''):`<div class="empty">${key==='today'?'今日说法':'树洞'}题库是空的。</div>`}
 function renderMigrationInfo(){const list=safeArray(state.meta&&state.meta.migratedFrom);$('migrationInfoBlock').innerHTML=`<div class="setting-title">旧数据迁移</div><div class="muted">${list.length?`已从旧存储读取：\n${list.map(esc).join('\n')}\n\n旧存储键仍然保留，没有删除。`:'没有检测到可迁移的旧叶子或旧grass数据。'}</div>`}
 function clearLeafEdit(){leafUploadGeneration++;leafEditingId=null;leafEditingImages=[];leafImagesBusy=false;leafUploadStatus='';$('leafQuestionInput').value='';$('leafOptionsInput').value='';$('saveLeafQuestionBtn').textContent='保存到叶子题库';const f=$('leafImagesInput');if(f)f.value='';renderLeafImagePreview()}
-async function saveLeafQuestion(){const question=$('leafQuestionInput').value.trim(),options=uniqueStrings(cleanLines($('leafOptionsInput').value)),images=deepClone(normalizeLeafImages(leafEditingImages));if(leafImagesBusy){toast('图片还在处理中');return}if(!question){toast('先写问题');return}if(!options.length){toast('至少写一个选项');return}const before=deepClone(state.pools.leaf),editing=leafEditingId;if(editing){const item=state.pools.leaf.find(x=>x.id===editing);if(item){item.question=question;item.options=options;item.images=images}}else{state.pools.leaf.unshift({id:nowId(),question,options,images})}if(!commit(editing?'已更新':'已保存')){state.pools.leaf=before;return}clearLeafEdit();renderSettings();setTimeout(()=>gcLeafMedia().catch(()=>{}),0)}
+async function saveLeafQuestion(){const question=$('leafQuestionInput').value.trim(),options=uniqueStrings(cleanLines($('leafOptionsInput').value)),images=deepClone(normalizeLeafImages(leafEditingImages));if(leafImagesBusy){toast('图片还在处理中');return}if(!question){toast('先写问题');return}if(!options.length){toast('至少写一个选项');return}const before=deepClone(state.pools.leaf),editing=leafEditingId;if(editing){const item=state.pools.leaf.find(x=>x.id===editing);if(item){item.question=question;item.options=options;item.images=images}}else{state.pools.leaf.unshift({id:nowId(),question,options,images})}if(!await commit(editing?'已更新':'已保存')){state.pools.leaf=before;return}clearLeafEdit();renderSettings();setTimeout(()=>gcLeafMedia().catch(()=>{}),0)}
 function splitQuestionLines(raw){const lines=cleanLines(raw);if(lines.length>1)return lines;const text=lines[0]||'';const pieces=text.match(/[^？?!！。]+[？?!！。]?/g);return pieces&&pieces.length>1?pieces.map(x=>x.trim()).filter(Boolean):lines}
 function recordCopyText(r){
   const p=r.payload||{};
@@ -22758,54 +22811,54 @@ function convertImportedObject(o){
   throw new Error('无法识别的备份格式');
 }
 
-document.addEventListener('click',e=>{
+document.addEventListener('click',async e=>{
   const parentClose=e.target.closest&&e.target.closest('#embeddedCloseBtn');if(parentClose){if(KKK35G_EMBEDDED)window.parent.postMessage({type:'kkk35g-interaction-close'},'*');return}
   const goBtn=e.target.closest('[data-go]');if(goBtn){go(goBtn.dataset.go);return}
   const st=e.target.closest('[data-settings-tab]');if(st){currentSettingsTab=st.dataset.settingsTab;renderSettings();return}
   const pt=e.target.closest('[data-pool-tab]');if(pt){currentPoolTab=pt.dataset.poolTab;renderSettings();return}
   const cpt=e.target.closest('[data-can-pool-tab]');if(cpt){currentCanPoolTab=cpt.dataset.canPoolTab;renderSettings();return}
-  const mod=e.target.closest('[data-module-toggle]');if(mod){const key=mod.dataset.moduleToggle,wanted=mod.checked;const ok=mutateAndCommit(()=>{state.modules[key]=wanted});renderHome();if(!ok)renderSettings();return}
+  const mod=e.target.closest('[data-module-toggle]');if(mod){const key=mod.dataset.moduleToggle,wanted=mod.checked;const ok=await mutateAndCommit(()=>{state.modules[key]=wanted});renderHome();if(!ok)renderSettings();return}
 
-  if(e.target.id==='drawLeafBtn'){if(drawLeaf(false))renderLeaf();return}
-  if(e.target.id==='chooseLeafBtn'){chooseLeaf();return}
-  if(e.target.id==='checkLeafMistapBtn'||(e.target.closest&&e.target.closest('[data-leaf-action="check-mistap"]'))){checkLeafMistap();return}
-  if(e.target.id==='retryLeafBtn'){retryLeafChoice();return}
-  if(e.target.id==='continueLeafBtn'){if(drawLeaf(true))renderLeaf();return}
+  if(e.target.id==='drawLeafBtn'){if(await drawLeaf(false))renderLeaf();return}
+  if(e.target.id==='chooseLeafBtn'){await chooseLeaf();return}
+  if(e.target.id==='checkLeafMistapBtn'||(e.target.closest&&e.target.closest('[data-leaf-action="check-mistap"]'))){await checkLeafMistap();return}
+  if(e.target.id==='retryLeafBtn'){await retryLeafChoice();return}
+  if(e.target.id==='continueLeafBtn'){if(await drawLeaf(true))renderLeaf();return}
   if(e.target.id==='addLeafImagesBtn'){if(!leafImagesBusy){const input=$('leafImagesInput');if(input)input.click()}return}
   const removeLeafImage=e.target.closest('[data-remove-leaf-image]');if(removeLeafImage){const idx=Number(removeLeafImage.dataset.removeLeafImage);if(idx>=0&&idx<leafEditingImages.length){leafEditingImages.splice(idx,1);renderLeafImagePreview();setTimeout(()=>gcLeafMedia().catch(()=>{}),0)}return}
 
   const oc=e.target.closest('[data-open-can]');if(oc){currentCanDir=oc.dataset.openCan;ensureCanDraft(currentCanDir);go('canPlay');return}
-  if(e.target.id==='nextCanBtn'){nextCanQuestion();return}
-  if(e.target.id==='otherAnswerCanBtn'){const q=state.drafts.can[currentCanDir];if(!q){toast('这个题库是空的');return}mutateAndCommit(()=>{addRecord('can',{dir:currentCanDir,question:q,answer:maybeCan()});const pool=canPool(currentCanDir);if(pool.length)state.drafts.can[currentCanDir]=rand(pool)},'已记录');renderCanPlay();return}
-  const ca=e.target.closest('[data-can-answer]');if(ca){const q=state.drafts.can[currentCanDir];if(!q)return;mutateAndCommit(()=>{addRecord('can',{dir:currentCanDir,question:q,answer:ca.dataset.canAnswer});const pool=canPool(currentCanDir);if(pool.length)state.drafts.can[currentCanDir]=rand(pool)},'已记录');renderCanPlay();return}
+  if(e.target.id==='nextCanBtn'){await nextCanQuestion();return}
+  if(e.target.id==='otherAnswerCanBtn'){const q=state.drafts.can[currentCanDir];if(!q){toast('这个题库是空的');return}await mutateAndCommit(()=>{addRecord('can',{dir:currentCanDir,question:q,answer:maybeCan()});const pool=canPool(currentCanDir);if(pool.length)state.drafts.can[currentCanDir]=rand(pool)},'已记录');renderCanPlay();return}
+  const ca=e.target.closest('[data-can-answer]');if(ca){const q=state.drafts.can[currentCanDir];if(!q)return;await mutateAndCommit(()=>{addRecord('can',{dir:currentCanDir,question:q,answer:ca.dataset.canAnswer});const pool=canPool(currentCanDir);if(pool.length)state.drafts.can[currentCanDir]=rand(pool)},'已记录');renderCanPlay();return}
 
-  if(e.target.id==='drawTodayBtn'||e.target.id==='redrawTodayBtn'){if(drawToday())renderToday();return}
-  const ts=e.target.closest('[data-today-start]');if(ts){mutateAndCommit(()=>{state.drafts.todayMode=ts.dataset.todayStart});renderToday();return}
-  if(e.target.id==='backTodayChoiceBtn'){mutateAndCommit(()=>{state.drafts.todayMode=null});renderToday();return}
+  if(e.target.id==='drawTodayBtn'||e.target.id==='redrawTodayBtn'){if(await drawToday())renderToday();return}
+  const ts=e.target.closest('[data-today-start]');if(ts){await mutateAndCommit(()=>{state.drafts.todayMode=ts.dataset.todayStart});renderToday();return}
+  if(e.target.id==='backTodayChoiceBtn'){await mutateAndCommit(()=>{state.drafts.todayMode=null});renderToday();return}
   if(e.target.id==='copyTodayQuestionBtn'){const d=normalizeTodayDraft(state.drafts.today);if(d)copyText(`【今日说法】\n${d.question}`);return}
-  if(e.target.id==='stashTodayBtn'){stashToday();return}
-  if(e.target.id==='saveTodayAnswerBtn'){const ans=($('todayAnswerInput')&&$('todayAnswerInput').value||'').trim(),d=normalizeTodayDraft(state.drafts.today);if(!ans){toast('先写回答');return}if(!d)return;const answeredAt=Date.now(),confirmed=Math.random()*100<state.settings.todayConfirmRate;mutateAndCommit(()=>{addRecord('today',{question:d.question,answerMode:state.drafts.todayMode||'normal',answer:ans,tempTime:d.tempTime||null,answeredAt,confirmed});if(d.tempId)state.todayPending=state.todayPending.filter(x=>x.id!==d.tempId);clearTodayDraft()},'已保存回答');renderToday();return}
-  const ap=e.target.closest('[data-answer-pending]');if(ap){answerPending(ap.dataset.pendingId,ap.dataset.answerPending);return}
-  const dp=e.target.closest('[data-delete-pending]');if(dp){mutateAndCommit(()=>{state.todayPending=state.todayPending.filter(x=>x.id!==dp.dataset.deletePending)},'已删除');renderTodayPending();return}
+  if(e.target.id==='stashTodayBtn'){await stashToday();return}
+  if(e.target.id==='saveTodayAnswerBtn'){const ans=($('todayAnswerInput')&&$('todayAnswerInput').value||'').trim(),d=normalizeTodayDraft(state.drafts.today);if(!ans){toast('先写回答');return}if(!d)return;const answeredAt=Date.now(),confirmed=Math.random()*100<state.settings.todayConfirmRate;await mutateAndCommit(()=>{addRecord('today',{question:d.question,answerMode:state.drafts.todayMode||'normal',answer:ans,tempTime:d.tempTime||null,answeredAt,confirmed});if(d.tempId)state.todayPending=state.todayPending.filter(x=>x.id!==d.tempId);clearTodayDraft()},'已保存回答');renderToday();return}
+  const ap=e.target.closest('[data-answer-pending]');if(ap){await answerPending(ap.dataset.pendingId,ap.dataset.answerPending);return}
+  const dp=e.target.closest('[data-delete-pending]');if(dp){await mutateAndCommit(()=>{state.todayPending=state.todayPending.filter(x=>x.id!==dp.dataset.deletePending)},'已删除');renderTodayPending();return}
 
   const ot=e.target.closest('[data-open-tree]');if(ot){currentTreeBox=ot.dataset.openTree;go('treeBox');return}
-  if(e.target.id==='drawTreeBtn'){if(!state.pools.tree.length){toast('树洞题库是空的');return}mutateAndCommit(()=>{state.drafts.treeDraw=rand(state.pools.tree)});renderTreeBox();return}
-  if(e.target.id==='keepTreeDrawBtn'){const line=state.drafts.treeDraw.trim();if(!line)return;mutateAndCommit(()=>{addRecord('tree',{box:'received',line});state.drafts.treeDraw=''},'已收到');renderTreeBox();return}
-  if(e.target.id==='saveTreeWriteBtn'){const line=($('treeWriteInput')&&$('treeWriteInput').value||'').trim();if(!line){toast('先写一句');return}mutateAndCommit(()=>{addRecord('tree',{box:'sent',line});state.drafts.treeWrite=''},'已放进去');renderTreeBox();return}
+  if(e.target.id==='drawTreeBtn'){if(!state.pools.tree.length){toast('树洞题库是空的');return}await mutateAndCommit(()=>{state.drafts.treeDraw=rand(state.pools.tree)});renderTreeBox();return}
+  if(e.target.id==='keepTreeDrawBtn'){const line=state.drafts.treeDraw.trim();if(!line)return;await mutateAndCommit(()=>{addRecord('tree',{box:'received',line});state.drafts.treeDraw=''},'已收到');renderTreeBox();return}
+  if(e.target.id==='saveTreeWriteBtn'){const line=($('treeWriteInput')&&$('treeWriteInput').value||'').trim();if(!line){toast('先写一句');return}await mutateAndCommit(()=>{addRecord('tree',{box:'sent',line});state.drafts.treeWrite=''},'已放进去');renderTreeBox();return}
 
-  if(e.target.id==='saveBasicBtn'){mutateAndCommit(()=>{state.settings.canYesRate=clamp($('canYesRateInput').value,0,100,72);state.settings.leafMistapRate=clamp($('leafMistapRateInput').value,0,100,10);state.settings.todayConfirmRate=clamp($('confirmRateInput').value,0,100,70);state.ui.fontScale=clamp($('fontScaleInput').value,80,120,100)},'已保存');applyFontScale();renderSettings();return}
-  if(e.target.id==='saveLeafQuestionBtn'){saveLeafQuestion();return}
+  if(e.target.id==='saveBasicBtn'){await mutateAndCommit(()=>{state.settings.canYesRate=clamp($('canYesRateInput').value,0,100,72);state.settings.leafMistapRate=clamp($('leafMistapRateInput').value,0,100,10);state.settings.todayConfirmRate=clamp($('confirmRateInput').value,0,100,70);state.ui.fontScale=clamp($('fontScaleInput').value,80,120,100)},'已保存');applyFontScale();renderSettings();return}
+  if(e.target.id==='saveLeafQuestionBtn'){await saveLeafQuestion();return}
   if(e.target.id==='clearLeafEditBtn'){clearLeafEdit();setTimeout(()=>gcLeafMedia().catch(()=>{}),0);return}
-  if(e.target.id==='resetLeafRoundBtn'){mutateAndCommit(()=>{state.leafDrawnIds=[]},'已重置已抽轮次');return}
+  if(e.target.id==='resetLeafRoundBtn'){await mutateAndCommit(()=>{state.leafDrawnIds=[]},'已重置已抽轮次');return}
   const editLeaf=e.target.closest('[data-edit-leaf]');if(editLeaf){const item=state.pools.leaf.find(x=>x.id===editLeaf.dataset.editLeaf);if(item){leafEditingId=item.id;leafEditingImages=deepClone(normalizeLeafImages(item.images));$('leafQuestionInput').value=item.question;$('leafOptionsInput').value=item.options.join('\n');$('saveLeafQuestionBtn').textContent='更新叶子题库';renderLeafImagePreview();$('leafQuestionInput').focus()}return}
-  const deleteLeaf=e.target.closest('[data-delete-leaf]');if(deleteLeaf){const id=deleteLeaf.dataset.deleteLeaf,wasEditing=leafEditingId===id;const ok=mutateAndCommit(()=>{state.pools.leaf=state.pools.leaf.filter(x=>x.id!==id);state.leafDrawnIds=state.leafDrawnIds.filter(x=>x!==id);if(state.drafts.leaf&&state.drafts.leaf.id===id)state.drafts.leaf=null},'已删除');if(ok&&wasEditing)clearLeafEdit();renderSettings();if(ok)setTimeout(()=>gcLeafMedia().catch(()=>{}),0);return}
-  if(e.target.id==='addCanPoolBtn'){const raw=$('canPoolAddInput').value,items=splitQuestionLines(raw);if(!items.length){toast('先写内容');return}const ok=mutateAndCommit(()=>{state.pools[currentCanPoolTab]=uniqueStrings(state.pools[currentCanPoolTab].concat(items))},`已新增${items.length}条`);if(ok)$('canPoolAddInput').value='';renderSettings();return}
-  const addSimple=e.target.closest('[data-add-simple-pool]');if(addSimple){const key=addSimple.dataset.addSimplePool,items=cleanLines($(`${key}AddInput`).value);if(!items.length){toast('先写内容');return}const ok=mutateAndCommit(()=>{state.pools[key]=uniqueStrings(state.pools[key].concat(items))},`已新增${items.length}条`);if(ok)$(`${key}AddInput`).value='';renderSettings();return}
-  const delSimple=e.target.closest('[data-delete-simple]');if(delSimple){const key=delSimple.dataset.deleteSimple,idx=Number(delSimple.dataset.deleteIndex);mutateAndCommit(()=>{if(state.pools[key]&&idx>=0)state.pools[key].splice(idx,1)},'已删除');renderSettings();return}
+  const deleteLeaf=e.target.closest('[data-delete-leaf]');if(deleteLeaf){const id=deleteLeaf.dataset.deleteLeaf,wasEditing=leafEditingId===id;const ok=await mutateAndCommit(()=>{state.pools.leaf=state.pools.leaf.filter(x=>x.id!==id);state.leafDrawnIds=state.leafDrawnIds.filter(x=>x!==id);if(state.drafts.leaf&&state.drafts.leaf.id===id)state.drafts.leaf=null},'已删除');if(ok&&wasEditing)clearLeafEdit();renderSettings();if(ok)setTimeout(()=>gcLeafMedia().catch(()=>{}),0);return}
+  if(e.target.id==='addCanPoolBtn'){const raw=$('canPoolAddInput').value,items=splitQuestionLines(raw);if(!items.length){toast('先写内容');return}const ok=await mutateAndCommit(()=>{state.pools[currentCanPoolTab]=uniqueStrings(state.pools[currentCanPoolTab].concat(items))},`已新增${items.length}条`);if(ok)$('canPoolAddInput').value='';renderSettings();return}
+  const addSimple=e.target.closest('[data-add-simple-pool]');if(addSimple){const key=addSimple.dataset.addSimplePool,items=cleanLines($(`${key}AddInput`).value);if(!items.length){toast('先写内容');return}const ok=await mutateAndCommit(()=>{state.pools[key]=uniqueStrings(state.pools[key].concat(items))},`已新增${items.length}条`);if(ok)$(`${key}AddInput`).value='';renderSettings();return}
+  const delSimple=e.target.closest('[data-delete-simple]');if(delSimple){const key=delSimple.dataset.deleteSimple,idx=Number(delSimple.dataset.deleteIndex);await mutateAndCommit(()=>{if(state.pools[key]&&idx>=0)state.pools[key].splice(idx,1)},'已删除');renderSettings();return}
   if(e.target.id==='exportBtn'){exportBackup();return}
-  if(e.target.id==='clearRecordsBtn'){if(confirm('确定清空全部互动记录和暂存问题吗？题库不会被清空。')){const ok=mutateAndCommit(()=>{state.records=[];state.todayPending=[];state.drafts.today=null;state.drafts.todayAnswer='';state.drafts.todayMode=null;state.drafts.treeDraw='';state.drafts.treeWrite=''},'已清空');renderSettings();if(ok)setTimeout(()=>gcLeafMedia().catch(()=>{}),0)}return}
+  if(e.target.id==='clearRecordsBtn'){if(confirm('确定清空全部互动记录和暂存问题吗？题库不会被清空。')){const ok=await mutateAndCommit(()=>{state.records=[];state.todayPending=[];state.drafts.today=null;state.drafts.todayAnswer='';state.drafts.todayMode=null;state.drafts.treeDraw='';state.drafts.treeWrite=''},'已清空');renderSettings();if(ok)setTimeout(()=>gcLeafMedia().catch(()=>{}),0)}return}
   const copy=e.target.closest('[data-copy-record]');if(copy){const r=state.records.find(x=>x.id===copy.dataset.copyRecord);if(r)copyText(recordCopyText(r));return}
-  const del=e.target.closest('[data-delete-record]');if(del){deleteRecord(del.dataset.deleteRecord);return}
+  const del=e.target.closest('[data-delete-record]');if(del){await deleteRecord(del.dataset.deleteRecord);return}
 });
 const leafImagesInput=$('leafImagesInput');
 if(leafImagesInput)leafImagesInput.addEventListener('change',async e=>{
@@ -22816,10 +22869,10 @@ if(leafImagesInput)leafImagesInput.addEventListener('change',async e=>{
   for(let i=0;i<picked.length;i++){const file=picked[i],context={kind:'leaf',index:i+1,name:String(file&&file.name||'')};try{const data=await compressLeafImage(file);if(generation!==leafUploadGeneration)break;const ref=await putLeafMedia(data);if(generation!==leafUploadGeneration)break;leafEditingImages.push(ref);success++}catch(err){const runtime=leafMediaRuntime(),normalized=runtime&&runtime.logError?runtime.logError(err,context):err,message=runtime&&runtime.userMessage?runtime.userMessage(normalized):String(err&&err.message||'图片保存失败');failures.push(`第${i+1}张：${message}`);toast(`第${i+1}张失败：${message}`)}}
   if(generation===leafUploadGeneration){leafImagesBusy=false;leafUploadStatus=failures.length?`本次成功 ${success} 张、失败 ${failures.length} 张；${failures.join('；')}`:'';renderLeafImagePreview();}setTimeout(()=>gcLeafMedia().catch(()=>{}),0);
 });
-document.addEventListener('input',e=>{
+document.addEventListener('input',async e=>{
   if(e.target.id==='fontScaleInput'){$('fontScaleLabel').textContent=clamp(e.target.value,80,120,100)+'%'}
-  if(e.target.id==='todayAnswerInput'){state.drafts.todayAnswer=e.target.value;saveQuiet()}
-  if(e.target.id==='treeWriteInput'){state.drafts.treeWrite=e.target.value;saveQuiet()}
+  if(e.target.id==='todayAnswerInput'){state.drafts.todayAnswer=e.target.value;await saveQuiet()}
+  if(e.target.id==='treeWriteInput'){state.drafts.treeWrite=e.target.value;await saveQuiet()}
 });
 $('importInput').addEventListener('change',e=>{
   const file=e.target.files&&e.target.files[0];if(!file)return;const reader=new FileReader();
@@ -22827,17 +22880,14 @@ $('importInput').addEventListener('change',e=>{
     let raw=String(reader.result||'');if(raw.charCodeAt(0)===0xFEFF)raw=raw.slice(1);
     const imported=convertImportedObject(JSON.parse(raw));if(!confirm('导入会覆盖当前互动工具的数据。确定继续吗？'))return;
     const beforeState=deepClone(state);preflightLeafImport(imported);
-    let importedRefs=[];try{importedRefs=await importLeafMediaMap(imported.leafMedia);state=imported.state;await migrateInlineLeafImages();await loadLeafMediaForState(state);const missing=missingLeafMediaRefs(state);if(missing.length)throw new Error('备份缺少 '+missing.length+' 张叶子图片');if(!save())throw new Error('互动工具数据未能确认写入父页面存储');}
-    catch(inner){state=beforeState;try{save();const repo=leafMediaRepository();for(const ref of importedRefs){if(!collectLeafRefsFromState(beforeState,false).has(ref)){await repo.remove(leafMediaKey(ref),{kind:'leaf-import-rollback'});delete leafMediaCache[ref]}}await loadLeafMediaForState(state);}catch(rb){console.error('[互动工具] 导入回滚失败',rb)}throw inner;}
+    let importedRefs=[];try{importedRefs=await importLeafMediaMap(imported.leafMedia);state=imported.state;await migrateInlineLeafImages();await loadLeafMediaForState(state);const missing=missingLeafMediaRefs(state);if(missing.length)throw new Error('备份缺少 '+missing.length+' 张叶子图片');if(!await save())throw new Error('互动工具数据未能确认写入 IndexedDB 或兼容存储');}
+    catch(inner){state=beforeState;try{await save();if(importedRefs.length){const repo=leafMediaRepository();for(const ref of importedRefs){if(!collectLeafRefsFromState(beforeState,false).has(ref)){await repo.remove(leafMediaKey(ref),{kind:'leaf-import-rollback'});delete leafMediaCache[ref]}}}await loadLeafMediaForState(state);}catch(rb){console.error('[互动工具] 导入回滚失败',rb)}throw inner;}
     applyFontScale();clearLeafEdit();renderHome();renderSettings();renderCurrent();toast('已导入并确认写入');setTimeout(()=>gcLeafMedia().catch(()=>{}),0);
   }catch(err){console.error(err);toast('导入失败，原数据已保留：'+String(err&&err.message||'备份格式或图片资源不完整'))}};
-  reader.readAsText(file);e.target.value='';
+  reader.onerror=()=>toast('读取备份文件失败，请确认文件完整后重试');reader.readAsText(file);e.target.value='';
 });
 
-function refreshInteractionUi(reloadFromStorage){
-  if(reloadFromStorage){
-    try{const existing=parseStored(SAVE_KEY);if(existing)state=normalizeState(existing)}catch(e){}
-  }
+function refreshInteractionUi(){
   if(!state||typeof state!=='object')state=initialState();
   try{applyFontScale()}catch(e){}
   try{renderHome()}catch(e){console.warn('[互动工具] 首页渲染失败',e)}
@@ -22848,23 +22898,22 @@ function refreshInteractionUi(reloadFromStorage){
   return true;
 }
 async function hydrateInteraction(reloadFromStorage){
-  if(reloadFromStorage){try{const existing=parseStored(SAVE_KEY);if(existing)state=normalizeState(existing)}catch(e){}}
-  if(!state||typeof state!=='object')state=initialState();
+  if(reloadFromStorage||!state)await load();
   try{await migrateInlineLeafImages()}catch(e){console.warn('[互动工具] 旧叶子图片迁移未完成',e);toast('旧图片迁移失败，请先保留旧版本备份')}
   try{await loadLeafMediaForState(state)}catch(e){console.warn('[互动工具] 当前叶子图片加载失败',e)}
-  return refreshInteractionUi(false);
+  return refreshInteractionUi();
 }
-function applyParentStorage(storage){
+async function applyParentStorage(storage){
   if(!storage||typeof storage!=='object')return false;
   try{
     const raw=storage[SAVE_KEY];
-    if(raw){state=normalizeState(JSON.parse(raw));hydrateInteraction(false);return true}
+    if(raw){state=normalizeState(JSON.parse(raw));if(!await save())throw new Error('恢复的互动工具状态未能写入持久存储');await hydrateInteraction(false);return true}
     if(!state){
       const oldGrass=storage[OLD_GRASS_KEY],oldLeaf=storage[OLD_LEAF_KEY];
       try{if(oldGrass)localStorage.setItem(OLD_GRASS_KEY,oldGrass)}catch(e){}
       try{if(oldLeaf)localStorage.setItem(OLD_LEAF_KEY,oldLeaf)}catch(e){}
     }
-  }catch(e){console.warn('[互动工具] 接收主应用状态失败',e)}
+  }catch(e){console.warn('[互动工具] 接收主应用状态失败',e);toast('恢复互动工具数据失败：'+String(e&&e.message||'未知错误'))}
   return false;
 }
 window.kkk35gInteractionRefresh=function(){hydrateInteraction(true);return true};
@@ -22873,8 +22922,9 @@ window.addEventListener('message',function(e){
   if(e.source!==window.parent||!data||data.type!=='kkk35g-interaction-state')return;
   applyParentStorage(data.storage||{});
 });
+installInteractionFontCss();installInteractionFontSync();
 (async function bootstrapInteraction(){
-  try{load()}catch(e){console.warn('[互动工具] 初始化读取失败，继续使用安全默认状态',e);state=state&&typeof state==='object'?normalizeState(state):initialState()}
+  try{await load()}catch(e){console.warn('[互动工具] 初始化读取失败，继续使用安全默认状态',e);state=state&&typeof state==='object'?normalizeState(state):initialState()}
   await hydrateInteraction(false);setTimeout(()=>gcLeafMedia().catch(()=>{}),1200);
 })();
 setInterval(function(){try{updateClock()}catch(e){}},1000);

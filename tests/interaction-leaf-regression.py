@@ -83,7 +83,7 @@ def main():
         ("kkk35gInteractionSource", "__KKK35G_INTERACTION_SCRIPT_CLOSE__", False),
     ):
         match = re.search(
-            rf'<script\\s+id="{re.escape(page_id)}"\\s+type="text/plain">(.*?)</script>',
+            rf'<script\s+id="{re.escape(page_id)}"\\s+type="text/plain">(.*?)</script>',
             source,
             re.S,
         )

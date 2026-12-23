@@ -2004,7 +2004,7 @@ var ACTIVE_BACKUP_REGISTRY = [
   },
   {
     id:'interactionHub', label:'互动工具 / 题库 / 记录 / 暂存', flag:'interaction',
-    lfNeedles:['kkk35g_interaction_leaf_media_v1_'],
+    lfNeedles:['kkk35g_interaction_hub_state_v1','kkk35g_interaction_leaf_media_v1_'],
     lsExact:['kkk35g_interaction_hub_v1','leaf_choice_split_no_repeat_v1','darkdoor_v14_today_pending','darkdoor_v11_system_font','darkdoor_v11_system_font_cards_cleared_v12'],
     lsPrefixes:[],
     exportSkipExact:['leaf_choice_split_no_repeat_v1','darkdoor_v14_today_pending','darkdoor_v11_system_font','darkdoor_v11_system_font_cards_cleared_v12']
@@ -22332,7 +22332,10 @@ const KKK35G_EMBEDDED=(window.parent&&window.parent!==window);
 if(KKK35G_EMBEDDED)document.documentElement.classList.add('kkk35g-embedded');
 const SAVE_KEY='kkk35g_interaction_hub_v1';
 const STATE_IDB_KEY='kkk35g_interaction_hub_state_v1';
+const STATE_IDB_MARKER='indexeddb-v1';
 let interactionSaveQueue=Promise.resolve();
+let interactionStorageLoadFailed=false;
+let quietSaveTimer=null,quietSaveResolvers=[],quietSaveInFlight=Promise.resolve(true);
 const OLD_LEAF_KEY='leaf_choice_split_no_repeat_v1';
 const OLD_GRASS_KEY='darkdoor_v14_today_pending';
 const FORMAT_TYPE='kkk35g-interaction-hub-backup';
@@ -22577,27 +22580,31 @@ async function writeInteractionState(snapshot){
   interactionSaveQueue=task;await task;return true;
 }
 async function load(){
-  const legacy=parseStored(SAVE_KEY);
+  interactionStorageLoadFailed=false;
+  const savedEntry=parseStored(SAVE_KEY);
+  const isIdbMarker=!!(savedEntry&&savedEntry.__kkk35gInteractionStore===STATE_IDB_MARKER);
+  const legacy=isIdbMarker?null:savedEntry;
   let stored=null,readError=null;
   if(!legacy){
     const store=interactionStateStore();
-    if(store&&typeof store.getItem==='function'){try{stored=await store.getItem(STATE_IDB_KEY)}catch(e){readError=e;console.warn('[互动工具] IndexedDB 状态读取失败',e)}}
+    if(store&&typeof store.getItem==='function'){
+      try{stored=await store.getItem(STATE_IDB_KEY)}catch(e){readError=e;console.warn('[互动工具] IndexedDB 状态读取失败',e)}
+    }else if(isIdbMarker)readError=new Error('本地状态标记指向 IndexedDB，但当前 IndexedDB 接口不可用');
   }
   if(legacy){state=normalizeState(legacy);if(!await save())notifySaveFailure()}
   else if(stored&&typeof stored==='object')state=normalizeState(stored);
-  else{
-    if(readError&&!parseStored(OLD_LEAF_KEY)&&!parseStored(OLD_GRASS_KEY))throw readError;
-    state=normalizeState(migrateOldData());if(!await save())notifySaveFailure();
-  }
+  else if(isIdbMarker||readError)throw readError||new Error('已登记的互动工具 IndexedDB 状态不存在；为保护原数据，已停止自动初始化');
+  else{state=normalizeState(migrateOldData());if(!await save())notifySaveFailure()}
   applyFontScale();
 }
 async function save(){
+  if(interactionStorageLoadFailed){notifySaveFailure();return false}
   state.meta=state.meta||{};state.meta.updatedAt=Date.now();
   let snapshot,raw='';
   try{snapshot=deepClone(state);raw=JSON.stringify(snapshot)}catch(e){console.warn('[互动工具] 状态序列化失败',e);return false}
   try{
     await writeInteractionState(snapshot);
-    try{localStorage.removeItem(SAVE_KEY)}catch(e){console.warn('[互动工具] 清理旧状态副本失败',e)}
+    try{localStorage.setItem(SAVE_KEY,JSON.stringify({__kkk35gInteractionStore:STATE_IDB_MARKER,version:1}))}catch(e){try{localStorage.removeItem(SAVE_KEY)}catch(_e){}}
     return true;
   }catch(e){console.warn('[互动工具] IndexedDB 状态保存失败，尝试旧存储兼容路径',e)}
   let localOk=false,parentOk=false;
@@ -22606,8 +22613,26 @@ async function save(){
   return !!(localOk||parentOk);
 }
 function notifySaveFailure(){const now=Date.now();if(now-lastSaveFailureToast>2200){lastSaveFailureToast=now;toast('保存失败：IndexedDB 和本地存储均无法写入；请先导出备份')}}
-async function saveQuiet(){const ok=await save();if(!ok)notifySaveFailure();return ok}
-async function commit(successText){const ok=await save();if(!ok){notifySaveFailure();return false}if(successText)toast(successText);return true}
+async function flushQuietSave(){
+  if(quietSaveTimer){clearTimeout(quietSaveTimer);quietSaveTimer=null}
+  if(!quietSaveResolvers.length)return quietSaveInFlight;
+  const waiters=quietSaveResolvers.splice(0);
+  const task=save().then(ok=>{if(!ok)notifySaveFailure();waiters.forEach(resolve=>resolve(ok));return ok}).catch(e=>{console.warn('[互动工具] 延迟保存失败',e);notifySaveFailure();waiters.forEach(resolve=>resolve(false));return false});
+  quietSaveInFlight=task;
+  return task;
+}
+function saveQuiet(){
+  return new Promise(resolve=>{
+    quietSaveResolvers.push(resolve);
+    if(quietSaveTimer)clearTimeout(quietSaveTimer);
+    quietSaveTimer=setTimeout(()=>{flushQuietSave()},180);
+  });
+}
+async function commit(successText){
+  await flushQuietSave();
+  const ok=await save();if(!ok){notifySaveFailure();return false}
+  if(successText)toast(successText);return true
+}
 async function mutateAndCommit(mutator,successText){const before=deepClone(state);try{mutator();if(await commit(successText))return true;}catch(e){console.warn('[互动工具] 修改失败',e)}state=before;notifySaveFailure();return false}
 function applyFontScale(){document.documentElement.style.setProperty('--font-scale',String(clamp(state.ui&&state.ui.fontScale,80,120,100)/100))}
 let interactionFontFace=null,interactionFontId=null,interactionFontSyncGeneration=0;
@@ -22790,6 +22815,8 @@ function recordCopyText(r){
 async function copyText(text){try{await navigator.clipboard.writeText(text);toast('已复制')}catch(e){toast('复制失败，可以手动复制')}}
 async function exportBackup(){
   try{
+    if(interactionStorageLoadFailed)throw new Error('历史数据暂时无法读取，不能安全导出当前空白状态');
+    await flushQuietSave();
     const media=await collectLeafMediaSnapshot(state),missing=missingLeafMediaRefs(state);
     if(missing.length)throw new Error('有 '+missing.length+' 张叶子图片未能读取');
     const payload={type:FORMAT_TYPE,formatVersion:FORMAT_VERSION,exportedAt:new Date().toISOString(),state:deepClone(state),leafMedia:media};
@@ -22907,16 +22934,16 @@ async function applyParentStorage(storage){
   if(!storage||typeof storage!=='object')return false;
   try{
     const raw=storage[SAVE_KEY];
-    if(raw){state=normalizeState(JSON.parse(raw));if(!await save())throw new Error('恢复的互动工具状态未能写入持久存储');await hydrateInteraction(false);return true}
+    if(raw){const parsed=JSON.parse(raw);if(parsed&&parsed.__kkk35gInteractionStore===STATE_IDB_MARKER){await hydrateInteraction(true);return true}interactionStorageLoadFailed=false;state=normalizeState(parsed);if(!await save())throw new Error('恢复的互动工具状态未能写入持久存储');await hydrateInteraction(false);return true}
     if(!state){
       const oldGrass=storage[OLD_GRASS_KEY],oldLeaf=storage[OLD_LEAF_KEY];
       try{if(oldGrass)localStorage.setItem(OLD_GRASS_KEY,oldGrass)}catch(e){}
       try{if(oldLeaf)localStorage.setItem(OLD_LEAF_KEY,oldLeaf)}catch(e){}
     }
-  }catch(e){console.warn('[互动工具] 接收主应用状态失败',e);toast('恢复互动工具数据失败：'+String(e&&e.message||'未知错误'))}
+  }catch(e){interactionStorageLoadFailed=true;console.warn('[互动工具] 接收主应用状态失败',e);toast('恢复互动工具数据失败：'+String(e&&e.message||'未知错误'))}
   return false;
 }
-window.kkk35gInteractionRefresh=function(){hydrateInteraction(true);return true};
+window.kkk35gInteractionRefresh=function(){hydrateInteraction(true).catch(e=>{interactionStorageLoadFailed=true;console.warn('[互动工具] 刷新状态失败',e);toast('互动工具数据暂时无法读取，未覆盖原数据')});return true};
 window.addEventListener('message',function(e){
   const data=e&&e.data;
   if(e.source!==window.parent||!data||data.type!=='kkk35g-interaction-state')return;
@@ -22924,12 +22951,12 @@ window.addEventListener('message',function(e){
 });
 installInteractionFontCss();installInteractionFontSync();
 (async function bootstrapInteraction(){
-  try{await load()}catch(e){console.warn('[互动工具] 初始化读取失败，继续使用安全默认状态',e);state=state&&typeof state==='object'?normalizeState(state):initialState()}
+  try{await load()}catch(e){interactionStorageLoadFailed=true;console.warn('[互动工具] 初始化读取失败，已停止写入以保护旧数据',e);state=state&&typeof state==='object'?normalizeState(state):initialState();toast('互动工具历史数据暂时无法读取，已停止写入以防覆盖原数据')}
   await hydrateInteraction(false);setTimeout(()=>gcLeafMedia().catch(()=>{}),1200);
 })();
 setInterval(function(){try{updateClock()}catch(e){}},1000);
 __KKK35G_INTERACTION_SCRIPT_CLOSE__
-<script>window.xiaoshuInteractionFlush=async function(){var started=Date.now();while(leafImagesBusy&&Date.now()-started<12000)await new Promise(function(r){setTimeout(r,80)});if(leafImagesBusy)return false;try{await migrateInlineLeafImages();await loadLeafMediaForState(state);if(missingLeafMediaRefs(state).length)return false}catch(e){return false}return save();};window.xiaoshuEmergencySnapshot=function(){try{return JSON.parse(JSON.stringify(state));}catch(e){return {__error:String(e&&e.message||e)}};};window.xiaoshuInteractionMediaSnapshot=function(){try{if(leafImagesBusy||leafPendingMediaRefs.size)return {__error:'叶子图片仍在写入'};var missing=missingLeafMediaRefs(state);if(missing.length)return {__error:'缺少叶子图片资源 '+missing.length+' 张'};var snap=collectLeafMediaSnapshotSync(state),need=collectLeafRefsFromState(state,false).size;if(Object.keys(snap).length!==need)return {__error:'叶子图片实时覆盖不完整'};return JSON.parse(JSON.stringify(snap));}catch(e){return {__error:String(e&&e.message||e)}};};window.xiaoshuInteractionMediaApi={putData:putLeafMedia,migrate:migrateInlineLeafImages,gc:gcLeafMedia,reload:function(){return hydrateInteraction(true)},getState:function(){return JSON.parse(JSON.stringify(state))},getEditingImages:function(){return leafEditingImages.slice()}};__KKK35G_INTERACTION_SCRIPT_CLOSE__
+<script>window.xiaoshuInteractionFlush=async function(){var started=Date.now();while(leafImagesBusy&&Date.now()-started<12000)await new Promise(function(r){setTimeout(r,80)});if(leafImagesBusy)return false;try{await flushQuietSave();await migrateInlineLeafImages();await loadLeafMediaForState(state);if(missingLeafMediaRefs(state).length)return false}catch(e){return false}return save();};window.xiaoshuEmergencySnapshot=function(){try{return JSON.parse(JSON.stringify(state));}catch(e){return {__error:String(e&&e.message||e)}};};window.xiaoshuInteractionMediaSnapshot=function(){try{if(leafImagesBusy||leafPendingMediaRefs.size)return {__error:'叶子图片仍在写入'};var missing=missingLeafMediaRefs(state);if(missing.length)return {__error:'缺少叶子图片资源 '+missing.length+' 张'};var snap=collectLeafMediaSnapshotSync(state),need=collectLeafRefsFromState(state,false).size;if(Object.keys(snap).length!==need)return {__error:'叶子图片实时覆盖不完整'};return JSON.parse(JSON.stringify(snap));}catch(e){return {__error:String(e&&e.message||e)}};};window.xiaoshuInteractionMediaApi={putData:putLeafMedia,migrate:migrateInlineLeafImages,gc:gcLeafMedia,reload:function(){return hydrateInteraction(true)},getState:function(){return JSON.parse(JSON.stringify(state))},getEditingImages:function(){return leafEditingImages.slice()}};__KKK35G_INTERACTION_SCRIPT_CLOSE__
 </body>
 </html>
 
@@ -23350,7 +23377,7 @@ function ensureRegistryForKeys(extraKeys){
  if(themes){themes.lfNeedles=themes.lfNeedles||[];pushUnique(themes.lfNeedles,'xiaoshu_lockscreen_wallpaper_current_v1');pushUnique(themes.lfNeedles,'home_page_bg_presets');themes.lsPrefixes=themes.lsPrefixes||[];pushUnique(themes.lsPrefixes,'home_');themes.lsExact=themes.lsExact||[];keys.forEach(function(k){if(/^CHAT_APP_V3_.+_(?:chatBackground|partnerAvatar|myAvatar|backgroundGallery)$/.test(String(k)))pushUnique(themes.lsExact,String(k));});}
  var replies=catById('replies');if(replies){replies.lsExact=replies.lsExact||[];keys.forEach(function(k){if(/^CHAT_APP_V3_.+_recentDrawnRepliesV1$/.test(String(k)))pushUnique(replies.lsExact,String(k));});}
  if(map){map.lsExact=map.lsExact||[];keys.forEach(function(k){if(/_little_home_state_v8(?:_backup)?$/.test(String(k)))pushUnique(map.lsExact,String(k));});}
- if(interaction){interaction.lfNeedles=interaction.lfNeedles||[];pushUnique(interaction.lfNeedles,'kkk35g_interaction_leaf_media_v1_');}
+ if(interaction){interaction.lfNeedles=interaction.lfNeedles||[];pushUnique(interaction.lfNeedles,'kkk35g_interaction_hub_state_v1');pushUnique(interaction.lfNeedles,'kkk35g_interaction_leaf_media_v1_');}
  if(chat){chat.lfNeedles=chat.lfNeedles||[];pushUnique(chat.lfNeedles,'kkk35g_mail_media_v1_');}
 }
 function ensureRegistryForData(data){var keys=[];try{keys=Object.keys(data&&data.localStorage||{});}catch(e){}ensureRegistryForKeys(keys);}

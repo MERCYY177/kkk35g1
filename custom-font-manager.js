@@ -568,6 +568,9 @@
     restoreCurrent: restoreCurrent,
     listFonts: listFonts,
     getCurrentFontId: function () { return activeFontId; },
+    getCurrentFontRecord: function () {
+      return getMeta(CURRENT_KEY).then(function (id) { return id ? getFont(id) : null; });
+    },
     openSettings: openModal,
     _detectFormat: detectFormat,
     _dbName: DB_NAME

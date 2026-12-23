@@ -22564,6 +22564,7 @@ function normalizeState(raw){
   const sm=s.meta&&typeof s.meta==='object'?s.meta:{};
   base.meta.migratedFrom=uniqueStrings(sm.migratedFrom).slice(0,100);
   base.meta.migratedAt=Number(sm.migratedAt)||null;
+  base.meta.storageRevision=Math.max(0,Math.floor(Number(sm.storageRevision)||0));
   base.meta.updatedAt=Date.now();
   return base;
 }
@@ -22585,21 +22586,32 @@ async function load(){
   const isIdbMarker=!!(savedEntry&&savedEntry.__kkk35gInteractionStore===STATE_IDB_MARKER);
   const legacy=isIdbMarker?null:savedEntry;
   let stored=null,readError=null;
-  if(!legacy){
-    const store=interactionStateStore();
-    if(store&&typeof store.getItem==='function'){
-      try{stored=await store.getItem(STATE_IDB_KEY)}catch(e){readError=e;console.warn('[互动工具] IndexedDB 状态读取失败',e)}
-    }else if(isIdbMarker)readError=new Error('本地状态标记指向 IndexedDB，但当前 IndexedDB 接口不可用');
+  const store=interactionStateStore();
+  if(store&&typeof store.getItem==='function'){
+    try{stored=await store.getItem(STATE_IDB_KEY)}catch(e){readError=e;console.warn('[互动工具] IndexedDB 状态读取失败',e)}
+  }else if(isIdbMarker)readError=new Error('本地状态标记指向 IndexedDB，但当前 IndexedDB 接口不可用');
+  const legacyMeta=legacy&&legacy.meta||{},storedMeta=stored&&stored.meta||{};
+  const legacyRevision=Math.max(0,Number(legacyMeta.storageRevision)||0);
+  const storedRevision=Math.max(0,Number(storedMeta.storageRevision)||0);
+  const legacyUpdated=Number(legacyMeta.updatedAt)||0;
+  const storedUpdated=Number(storedMeta.updatedAt)||0;
+  const storedIsNewer=!!(stored&&typeof stored==='object'&&(!legacy||storedRevision>legacyRevision||(storedRevision===legacyRevision&&storedUpdated>legacyUpdated)));
+  if(storedIsNewer){
+    state=normalizeState(stored);
+    if(!isIdbMarker&&!await save())notifySaveFailure();
+  }else if(legacy){
+    state=normalizeState(legacy);
+    if(!await save())notifySaveFailure();
+  }else if(isIdbMarker||readError)throw readError||new Error('已登记的互动工具 IndexedDB 状态不存在；为保护原数据，已停止自动初始化');
+  else{
+    state=normalizeState(migrateOldData());
+    if(!await save())notifySaveFailure();
   }
-  if(legacy){state=normalizeState(legacy);if(!await save())notifySaveFailure()}
-  else if(stored&&typeof stored==='object')state=normalizeState(stored);
-  else if(isIdbMarker||readError)throw readError||new Error('已登记的互动工具 IndexedDB 状态不存在；为保护原数据，已停止自动初始化');
-  else{state=normalizeState(migrateOldData());if(!await save())notifySaveFailure()}
   applyFontScale();
 }
 async function save(){
   if(interactionStorageLoadFailed){notifySaveFailure();return false}
-  state.meta=state.meta||{};state.meta.updatedAt=Date.now();
+  state.meta=state.meta||{};state.meta.storageRevision=Math.max(0,Math.floor(Number(state.meta.storageRevision)||0))+1;state.meta.updatedAt=Date.now();
   let snapshot,raw='';
   try{snapshot=deepClone(state);raw=JSON.stringify(snapshot)}catch(e){console.warn('[互动工具] 状态序列化失败',e);return false}
   try{

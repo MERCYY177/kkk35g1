@@ -22604,7 +22604,7 @@ async function save(){
   try{snapshot=deepClone(state);raw=JSON.stringify(snapshot)}catch(e){console.warn('[互动工具] 状态序列化失败',e);return false}
   try{
     await writeInteractionState(snapshot);
-    try{localStorage.setItem(SAVE_KEY,JSON.stringify({__kkk35gInteractionStore:STATE_IDB_MARKER,version:1}))}catch(e){try{localStorage.removeItem(SAVE_KEY)}catch(_e){}}
+    try{localStorage.setItem(SAVE_KEY,JSON.stringify({__kkk35gInteractionStore:STATE_IDB_MARKER,version:1}))}catch(e){console.warn('[互动工具] IndexedDB 已保存，但轻量迁移标记写入失败；保留原状态副本',e)}
     return true;
   }catch(e){console.warn('[互动工具] IndexedDB 状态保存失败，尝试旧存储兼容路径',e)}
   let localOk=false,parentOk=false;
@@ -22906,9 +22906,10 @@ $('importInput').addEventListener('change',e=>{
   reader.onload=async()=>{try{
     let raw=String(reader.result||'');if(raw.charCodeAt(0)===0xFEFF)raw=raw.slice(1);
     const imported=convertImportedObject(JSON.parse(raw));if(!confirm('导入会覆盖当前互动工具的数据。确定继续吗？'))return;
-    const beforeState=deepClone(state);preflightLeafImport(imported);
+    const beforeState=deepClone(state),hadLoadFailure=interactionStorageLoadFailed;preflightLeafImport(imported);
+    interactionStorageLoadFailed=false;
     let importedRefs=[];try{importedRefs=await importLeafMediaMap(imported.leafMedia);state=imported.state;await migrateInlineLeafImages();await loadLeafMediaForState(state);const missing=missingLeafMediaRefs(state);if(missing.length)throw new Error('备份缺少 '+missing.length+' 张叶子图片');if(!await save())throw new Error('互动工具数据未能确认写入 IndexedDB 或兼容存储');}
-    catch(inner){state=beforeState;try{await save();if(importedRefs.length){const repo=leafMediaRepository();for(const ref of importedRefs){if(!collectLeafRefsFromState(beforeState,false).has(ref)){await repo.remove(leafMediaKey(ref),{kind:'leaf-import-rollback'});delete leafMediaCache[ref]}}}await loadLeafMediaForState(state);}catch(rb){console.error('[互动工具] 导入回滚失败',rb)}throw inner;}
+    catch(inner){state=beforeState;interactionStorageLoadFailed=hadLoadFailure;try{if(!hadLoadFailure)await save();if(importedRefs.length){const repo=leafMediaRepository();for(const ref of importedRefs){if(!collectLeafRefsFromState(beforeState,false).has(ref)){await repo.remove(leafMediaKey(ref),{kind:'leaf-import-rollback'});delete leafMediaCache[ref]}}}await loadLeafMediaForState(state);}catch(rb){console.error('[互动工具] 导入回滚失败',rb)}throw inner;}
     applyFontScale();clearLeafEdit();renderHome();renderSettings();renderCurrent();toast('已导入并确认写入');setTimeout(()=>gcLeafMedia().catch(()=>{}),0);
   }catch(err){console.error(err);toast('导入失败，原数据已保留：'+String(err&&err.message||'备份格式或图片资源不完整'))}};
   reader.onerror=()=>toast('读取备份文件失败，请确认文件完整后重试');reader.readAsText(file);e.target.value='';

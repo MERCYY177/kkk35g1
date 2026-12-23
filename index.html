@@ -22575,7 +22575,7 @@ async function writeInteractionState(snapshot){
   const task=interactionSaveQueue.catch(()=>{}).then(async()=>{
     await store.setItem(STATE_IDB_KEY,snapshot);
     const check=await store.getItem(STATE_IDB_KEY);
-    if(!check||Number(check.meta&&check.meta.updatedAt)!==Number(snapshot.meta&&snapshot.meta.updatedAt))throw new Error('IndexedDB 状态写入后校验失败');
+    if(!check||Number(check.meta&&check.meta.updatedAt)!==Number(snapshot.meta&&snapshot.meta.updatedAt)||Number(check.meta&&check.meta.storageRevision)!==Number(snapshot.meta&&snapshot.meta.storageRevision))throw new Error('IndexedDB 状态写入后校验失败');
     return true;
   });
   interactionSaveQueue=task;await task;return true;
@@ -22947,7 +22947,7 @@ async function applyParentStorage(storage){
   if(!storage||typeof storage!=='object')return false;
   try{
     const raw=storage[SAVE_KEY];
-    if(raw){const parsed=JSON.parse(raw);if(parsed&&parsed.__kkk35gInteractionStore===STATE_IDB_MARKER){await hydrateInteraction(true);return true}interactionStorageLoadFailed=false;state=normalizeState(parsed);if(!await save())throw new Error('恢复的互动工具状态未能写入持久存储');await hydrateInteraction(false);return true}
+    if(raw){const parsed=JSON.parse(raw);if(parsed&&parsed.__kkk35gInteractionStore===STATE_IDB_MARKER){await hydrateInteraction(true);return true}const incomingRevision=Math.max(0,Number(parsed&&parsed.meta&&parsed.meta.storageRevision)||0),currentRevision=Math.max(0,Number(state&&state.meta&&state.meta.storageRevision)||0);if(!interactionStorageLoadFailed&&state&&currentRevision>incomingRevision){if(!await save())throw new Error('较新的 IndexedDB 状态无法重新确认写入');return true}interactionStorageLoadFailed=false;state=normalizeState(parsed);if(!await save())throw new Error('恢复的互动工具状态未能写入持久存储');await hydrateInteraction(false);return true}
     if(!state){
       const oldGrass=storage[OLD_GRASS_KEY],oldLeaf=storage[OLD_LEAF_KEY];
       try{if(oldGrass)localStorage.setItem(OLD_GRASS_KEY,oldGrass)}catch(e){}
